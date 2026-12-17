@@ -431,6 +431,15 @@
             box.appendChild(make("p", "note", "Placed by its postcode: the job has no location set."));
         }
 
+        var directions = directionsAddress(site);
+        if (directions !== "") {
+            var link = make("a", "directions", "Directions in Google Maps");
+            link.href = directions;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            box.appendChild(link);
+        }
+
         var details = make("details");
         details.appendChild(make("summary", null, "People on this site"));
         var people = make("div", "people");
@@ -445,6 +454,23 @@
         box.appendChild(details);
 
         return box;
+    }
+
+    // Google Maps, set to give directions to the site from wherever the person is: to the pin,
+    // or the middle of the outline, or failing both the postcode. Blank if there is none of those.
+    function directionsAddress(site) {
+        var destination = "";
+        if (site.marker) {
+            var place = site.marker.getLatLng();
+            destination = place.lat.toFixed(6) + "," + place.lng.toFixed(6);
+        } else if (site.outline) {
+            var middle = site.outline.getBounds().getCenter();
+            destination = middle.lat.toFixed(6) + "," + middle.lng.toFixed(6);
+        } else {
+            destination = textOf(site.data.postcode);
+        }
+        if (destination === "") { return ""; }
+        return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(destination);
     }
 
     function addFact(list, label, value) {

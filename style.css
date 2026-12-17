@@ -229,6 +229,17 @@ details summary { cursor: pointer; padding: 3px 0; }
 .site-popup dt { color: var(--muted); }
 .site-popup dd { margin: 0; }
 .site-popup .note { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+.site-popup a.directions {
+    display: inline-block;
+    margin: 0 0 10px;
+    padding: 5px 10px;
+    border-radius: 4px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    text-decoration: none;
+}
+.site-popup a.directions:hover { filter: brightness(1.1); }
 .site-popup details { border-top: 1px solid var(--panel-line); padding-top: 6px; }
 .site-popup h4 { margin: 8px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .site-popup .people { max-height: 220px; overflow-y: auto; }
