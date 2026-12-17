@@ -407,6 +407,8 @@
 
     var managerColours = {};    // contracts manager -> colour
     var engineerColours = {};   // engineer -> colour
+    var managerInks = {};       // contracts manager -> the ERP's colour for writing on theirs
+    var engineerInks = {};      // the same for engineers
 
     // The red, green and blue of "#rrggbb".
     function partsOf(colour) {
@@ -426,9 +428,42 @@
         return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 90;
     }
 
-    // A colour for each name. "given" is the ERP's own colours ({ name: "#rrggbb" }); a name
-    // without one gets a colour from the list, in name order, leaving out any the ERP's colours
-    // could be taken for. Unassigned is always grey.
+    // A darker shade of a colour, for the edge of a pin and its tag.
+    function darker(colour) {
+        var parts = partsOf(colour);
+        var text = "#";
+        for (var i = 0; i < 3; i++) {
+            var part = Math.round(parts[i] * 0.6).toString(16);
+            text += part.length < 2 ? "0" + part : part;
+        }
+        return text;
+    }
+
+    // One of the ERP's colours as it came with the data: { back: "#rrggbb", fore: "#rrggbb" }, or
+    // just "#rrggbb". "which" is "back" (the person's colour) or "fore" (the writing on it).
+    // Blank if there isn't one or it isn't a colour.
+    function givenColour(given, name, which) {
+        if (!given || !Object.prototype.hasOwnProperty.call(given, name)) { return ""; }
+        var value = given[name];
+        if (value && typeof value === "object") { value = value[which]; }
+        else if (which !== "back") { value = ""; }
+        return typeof value === "string" && HEX_COLOUR.test(value) ? value.toLowerCase() : "";
+    }
+
+    // The ERP's colour for the writing on each name's colour, for the names that have both.
+    function inksFor(names, given) {
+        var inks = {};
+        for (var i = 0; i < names.length; i++) {
+            if (names[i] === UNASSIGNED || givenColour(given, names[i], "back") === "") { continue; }
+            var ink = givenColour(given, names[i], "fore");
+            if (ink !== "") { inks[names[i]] = ink; }
+        }
+        return inks;
+    }
+
+    // A colour for each name. "given" is the ERP's own colours; a name without one gets a colour
+    // from the list, in name order, leaving out any the ERP's colours could be taken for.
+    // Unassigned is always grey.
     function coloursFor(names, given) {
         names.sort(function (a, b) { return a.localeCompare(b); });
         var colours = {};
@@ -436,10 +471,11 @@
         var i;
         for (i = 0; i < names.length; i++) {
             var name = names[i];
-            if (name === UNASSIGNED || !given || !Object.prototype.hasOwnProperty.call(given, name)) { continue; }
-            if (typeof given[name] === "string" && HEX_COLOUR.test(given[name])) {
-                colours[name] = given[name].toLowerCase();
-                own.push(colours[name]);
+            if (name === UNASSIGNED) { continue; }
+            var back = givenColour(given, name, "back");
+            if (back !== "") {
+                colours[name] = back;
+                own.push(back);
             }
         }
 
@@ -463,38 +499,50 @@
         return colours;
     }
 
-    // A pin in its colour. Writing on a pale colour is dark instead of white, and so is the
-    // writing on an Off site's white tag, which would otherwise be in the pale colour itself.
-    function paintPin(pin, colour) {
-        var pale = isPale(colour);
+    // A pin in its colour, edged in a darker shade of it. "ink" is the colour of the writing on
+    // the tag. An Off site's tag is white with writing in the pin's colour, or dark writing when
+    // that colour is too pale to read on white.
+    function paintPin(pin, colour, ink) {
         pin.style.setProperty("--pin", colour);
-        pin.style.setProperty("--pin-text", pale ? DARK_TEXT : "#ffffff");
-        pin.style.setProperty("--pin-ink", pale ? DARK_TEXT : colour);
+        pin.style.setProperty("--pin-edge", darker(colour));
+        pin.style.setProperty("--pin-text", ink);
+        pin.style.setProperty("--pin-ink", isPale(colour) ? DARK_TEXT : colour);
     }
 
-    // The colour a site is drawn in: its contracts manager's, or its engineer's ("Colour by").
+    // Whose colour a site is drawn in: its contracts manager, or its engineer ("Colour by").
     // A site with two engineers takes the first one that is ticked, so unticking one engineer
     // hands the sites they share to the other.
-    function colourOf(site) {
+    function colouredBy(site) {
         if (prefs.colourBy === "engineer") {
             var names = engineersOf(site.data);
             for (var i = 0; i < names.length; i++) {
-                if (filters.engineers[names[i]]) { return engineerColours[names[i]] || UNASSIGNED_COLOUR; }
+                if (filters.engineers[names[i]]) { return names[i]; }
             }
-            return engineerColours[names[0]] || UNASSIGNED_COLOUR;
+            return names[0];
         }
-        return managerColours[managerOf(site.data)] || UNASSIGNED_COLOUR;
+        return managerOf(site.data);
+    }
+
+    // Sets a site's colour and the colour of the writing on it: the ERP's own for that person,
+    // or else white, or dark on a pale colour. True if either has changed.
+    function shade(site) {
+        var byEngineer = prefs.colourBy === "engineer";
+        var name = colouredBy(site);
+        var colour = (byEngineer ? engineerColours : managerColours)[name] || UNASSIGNED_COLOUR;
+        var ink = (byEngineer ? engineerInks : managerInks)[name] || (isPale(colour) ? DARK_TEXT : "#ffffff");
+        if (colour === site.colour && ink === site.ink) { return false; }
+        site.colour = colour;
+        site.ink = ink;
+        return true;
     }
 
     // Gives every site the colour it should have now (its pin and its outline).
     function paintSites() {
         for (var i = 0; i < sites.length; i++) {
             var site = sites[i];
-            var colour = colourOf(site);
-            if (colour === site.colour) { continue; }
-            site.colour = colour;
-            if (site.pin) { paintPin(site.pin, colour); }
-            if (site.outline) { site.outline.setStyle({ color: colour, fillColor: colour }); }
+            if (!shade(site)) { continue; }
+            if (site.pin) { paintPin(site.pin, site.colour, site.ink); }
+            if (site.outline) { site.outline.setStyle({ color: site.colour, fillColor: site.colour }); }
         }
     }
 
@@ -514,6 +562,8 @@
         }
         managerColours = coloursFor(Object.keys(managers), given.managers);
         engineerColours = coloursFor(Object.keys(engineers), given.engineers);
+        managerInks = inksFor(Object.keys(managers), given.managers);
+        engineerInks = inksFor(Object.keys(engineers), given.engineers);
 
         sites = [];
         for (i = 0; i < rows.length; i++) {
@@ -525,6 +575,7 @@
         var site = {
             data: data,
             colour: "",
+            ink: "",
             marker: null,
             outline: null,
             pin: null,
@@ -537,8 +588,8 @@
             ].join(" ").toLowerCase()
         };
 
-        var colour = colourOf(site);
-        site.colour = colour;
+        shade(site);
+        var colour = site.colour;
 
         var latitude = Number(data.latitude);
         var longitude = Number(data.longitude);
@@ -547,7 +598,7 @@
 
         if (placed) {
             var pin = make("div", "pin");
-            paintPin(pin, colour);
+            paintPin(pin, colour, site.ink);
             if (site.isOff) { pin.classList.add("off"); }
             pin.title = textOf(data.job_number) + " " + textOf(data.job_name);
             pin.appendChild(make("span", "dot"));
@@ -592,7 +643,7 @@
         var heading = make("h3");
         var number = make("span", "number", textOf(data.job_number));
         number.style.background = site.colour;
-        if (isPale(site.colour)) { number.style.color = DARK_TEXT; }
+        number.style.color = site.ink;
         heading.appendChild(number);
         heading.appendChild(document.createTextNode(textOf(data.job_name)));
         box.appendChild(heading);
