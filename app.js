@@ -14,8 +14,12 @@
     var UNASSIGNED = "Unassigned";
     var UNASSIGNED_COLOUR = "#757575";
 
-    // Job numbers show on the pins from this zoom inwards; further out the pins are dots.
-    var LABEL_ZOOM = 11;
+    // A pin is a dot on the site with its job number on a tag beside it. These match style.css.
+    var DOT_RADIUS = 8;
+    var TAG_GAP = 3;
+    var TAG_HEIGHT = 18;
+    var TAG_PADDING = 12;       // left and right padding plus the border
+    var TAG_SIDES = ["tag-right", "tag-left", "tag-top", "tag-bottom"];
     var MAX_RESULTS = 30;
     var LINK_KEY = "liveSiteMap.link";
 
@@ -208,16 +212,93 @@
         outlineLayer = L.layerGroup().addTo(map);
         siteLayer = L.layerGroup().addTo(map);
 
-        map.on("zoomend", showOrHideLabels);
-        showOrHideLabels();
+        map.on("zoomend moveend resize", arrangeTags);
     }
 
-    function showOrHideLabels() {
-        var container = map.getContainer();
-        if (map.getZoom() < LABEL_ZOOM) {
-            container.classList.add("zoom-far");
+    // The width a job number takes on a tag, measured once per site.
+    var measurer = null;
+
+    function tagWidth(text) {
+        if (!measurer) {
+            measurer = document.createElement("canvas").getContext("2d");
+            measurer.font = "600 12px " + window.getComputedStyle(document.body).fontFamily;
+        }
+        return Math.ceil(measurer.measureText(text).width) + TAG_PADDING;
+    }
+
+    // Where a site's tag would sit for each side, as a box around the site's point on screen.
+    function tagBox(x, y, width, side) {
+        var reach = DOT_RADIUS + TAG_GAP;
+        var left, top;
+        if (side === "tag-right") {
+            left = x + reach; top = y - TAG_HEIGHT / 2;
+        } else if (side === "tag-left") {
+            left = x - reach - width; top = y - TAG_HEIGHT / 2;
+        } else if (side === "tag-top") {
+            left = x - width / 2; top = y - reach - TAG_HEIGHT;
         } else {
-            container.classList.remove("zoom-far");
+            left = x - width / 2; top = y + reach;
+        }
+        return { left: left, top: top, right: left + width, bottom: top + TAG_HEIGHT };
+    }
+
+    function boxesTouch(a, b) {
+        return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    // Every site on screen keeps its dot. Its job number is shown on whichever side has room:
+    // clear of every other site's dot and of the tags already placed. Sites that are On get
+    // first pick, then job number order. Where it is too crowded the dot stands alone until the
+    // map is zoomed in (pointing at a dot shows its number).
+    function arrangeTags() {
+        if (!map || !siteLayer) { return; }
+
+        var size = map.getSize();
+        var margin = 120;
+        var onScreen = [];
+        var i, j, k;
+
+        for (i = 0; i < sites.length; i++) {
+            var site = sites[i];
+            if (!site.marker || !siteLayer.hasLayer(site.marker)) { continue; }
+            var point = map.latLngToContainerPoint(site.marker.getLatLng());
+            if (point.x < -margin || point.y < -margin || point.x > size.x + margin || point.y > size.y + margin) { continue; }
+            onScreen.push({
+                site: site, x: point.x, y: point.y,
+                dot: { left: point.x - DOT_RADIUS, top: point.y - DOT_RADIUS, right: point.x + DOT_RADIUS, bottom: point.y + DOT_RADIUS }
+            });
+        }
+
+        // Sites are already in job number order; this only brings the On ones forward.
+        var ordered = [];
+        for (i = 0; i < onScreen.length; i++) { if (!onScreen[i].site.isOff) { ordered.push(onScreen[i]); } }
+        for (i = 0; i < onScreen.length; i++) { if (onScreen[i].site.isOff) { ordered.push(onScreen[i]); } }
+
+        var placed = [];
+        for (i = 0; i < ordered.length; i++) {
+            var item = ordered[i];
+            var chosen = "";
+
+            for (k = 0; k < TAG_SIDES.length && chosen === ""; k++) {
+                var box = tagBox(item.x, item.y, item.site.tagWidth, TAG_SIDES[k]);
+                var free = true;
+                for (j = 0; j < onScreen.length && free; j++) {
+                    if (onScreen[j] !== item && boxesTouch(box, onScreen[j].dot)) { free = false; }
+                }
+                for (j = 0; j < placed.length && free; j++) {
+                    if (boxesTouch(box, placed[j])) { free = false; }
+                }
+                if (free) {
+                    chosen = TAG_SIDES[k];
+                    placed.push({ left: box.left - 1, top: box.top - 1, right: box.right + 1, bottom: box.bottom + 1 });
+                }
+            }
+
+            if (item.site.tagSide !== chosen) {
+                if (item.site.tagSide) { item.site.pin.classList.remove(item.site.tagSide); }
+                if (chosen) { item.site.pin.classList.add(chosen); }
+                item.site.tagSide = chosen;
+            }
         }
     }
 
@@ -271,6 +352,10 @@
             colour: colour,
             marker: null,
             outline: null,
+            pin: null,
+            tagWidth: 0,
+            tagSide: "",
+            isOff: textOf(data.status).toLowerCase() === "off",
             searchText: [
                 textOf(data.job_number), textOf(data.job_name), textOf(data.postcode), textOf(data.client),
                 textOf(data.cm), textOf(data.engineer)
@@ -283,10 +368,14 @@
                      !isNaN(latitude) && !isNaN(longitude) && !(latitude === 0 && longitude === 0);
 
         if (placed) {
-            var pin = make("div", "pin", textOf(data.job_number));
+            var pin = make("div", "pin");
             pin.style.setProperty("--pin", colour);
-            if (textOf(data.status).toLowerCase() === "off") { pin.classList.add("off"); }
+            if (site.isOff) { pin.classList.add("off"); }
             pin.title = textOf(data.job_number) + " " + textOf(data.job_name);
+            pin.appendChild(make("span", "dot"));
+            pin.appendChild(make("span", "tag", textOf(data.job_number)));
+            site.pin = pin;
+            site.tagWidth = tagWidth(textOf(data.job_number));
 
             site.marker = L.marker([latitude, longitude], {
                 icon: L.divIcon({ className: "site-marker", html: pin, iconSize: [0, 0] }),
@@ -527,6 +616,7 @@
         return counts;
     }
 
+    // One tick box in the panel. Gives back its parts so the count can be kept up to date.
     function addCheck(list, label, count, checked, colour, changed) {
         var row = make("label");
         var box = make("input");
@@ -540,9 +630,13 @@
             row.appendChild(swatch);
         }
         row.appendChild(make("span", null, label));
-        if (count !== null) { row.appendChild(make("span", "count", count)); }
+        var countBox = null;
+        if (count !== null) {
+            countBox = make("span", "count", count);
+            row.appendChild(countBox);
+        }
         list.appendChild(row);
-        return box;
+        return { row: row, box: box, count: countBox };
     }
 
     function divisionOf(data) {
@@ -553,14 +647,18 @@
         return textOf(data.status) === "" ? "No status" : textOf(data.status);
     }
 
-    function fillChecks(listId, counts, chosen) {
+    // The tick boxes of the three lists that narrow the sites: list -> name -> { row, box, count }.
+    var checkRows = { divisions: {}, statuses: {}, managers: {} };
+
+    function fillChecks(listId, listName, counts, chosen) {
         var list = byId(listId);
         clear(list);
+        checkRows[listName] = {};
         var names = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b); });
         for (var i = 0; i < names.length; i++) {
             (function (name) {
                 chosen[name] = true;
-                addCheck(list, name, counts[name], true, null, function (checked) {
+                checkRows[listName][name] = addCheck(list, name, counts[name], true, null, function (checked) {
                     chosen[name] = checked;
                     applyFilters();
                 });
@@ -568,14 +666,43 @@
         }
     }
 
-    var managerBoxes = {};
+    // Each list follows the others: its counts are the sites left by the other two lists and the
+    // search box. A contracts manager with none left is hidden (and comes back, still ticked or
+    // not as it was, when the other lists let their sites back in).
+    function refreshList(listName, readName, hideEmpty) {
+        var counts = {};
+        var i;
+        for (i = 0; i < sites.length; i++) {
+            if (passesFilters(sites[i], listName)) {
+                var name = readName(sites[i].data);
+                counts[name] = (counts[name] || 0) + 1;
+            }
+        }
+        var names = Object.keys(checkRows[listName]);
+        var anyLeft = false;
+        for (i = 0; i < names.length; i++) {
+            var entry = checkRows[listName][names[i]];
+            var left = counts[names[i]] || 0;
+            if (entry.count) { entry.count.textContent = String(left); }
+            entry.row.hidden = hideEmpty && left === 0;
+            if (left === 0) { entry.row.classList.add("none-left"); } else { entry.row.classList.remove("none-left"); }
+            if (left > 0) { anyLeft = true; }
+        }
+        return anyLeft;
+    }
+
+    function refreshLists() {
+        refreshList("divisions", divisionOf, false);
+        refreshList("statuses", statusOf, false);
+        byId("managerNone").hidden = refreshList("managers", managerOf, true);
+    }
 
     function buildPanel() {
         filters.divisions = {};
         filters.statuses = {};
         filters.managers = {};
-        fillChecks("divisionList", countBy(divisionOf), filters.divisions);
-        fillChecks("statusList", countBy(statusOf), filters.statuses);
+        fillChecks("divisionList", "divisions", countBy(divisionOf), filters.divisions);
+        fillChecks("statusList", "statuses", countBy(statusOf), filters.statuses);
 
         // Layers: the site outlines, then each group of drawn features.
         var layerList = byId("layerList");
@@ -605,7 +732,7 @@
         // Contracts managers, with their pin colour.
         var managerList = byId("managerList");
         clear(managerList);
-        managerBoxes = {};
+        checkRows.managers = {};
         var managerCounts = countBy(managerOf);
         var managerColours = {};
         for (i = 0; i < sites.length; i++) {
@@ -619,7 +746,7 @@
         for (i = 0; i < managerNames.length; i++) {
             (function (name) {
                 filters.managers[name] = true;
-                managerBoxes[name] = addCheck(managerList, name, managerCounts[name], true, managerColours[name], function (checked) {
+                checkRows.managers[name] = addCheck(managerList, name, managerCounts[name], true, managerColours[name], function (checked) {
                     filters.managers[name] = checked;
                     applyFilters();
                 });
@@ -649,17 +776,19 @@
         var names = Object.keys(filters.managers);
         for (var i = 0; i < names.length; i++) {
             filters.managers[names[i]] = checked;
-            if (managerBoxes[names[i]]) { managerBoxes[names[i]].checked = checked; }
+            if (checkRows.managers[names[i]]) { checkRows.managers[names[i]].box.checked = checked; }
         }
         applyFilters();
     }
 
     // ---------------------------------------------------------------- filtering and search
 
-    function passesFilters(site) {
-        if (!filters.divisions[divisionOf(site.data)]) { return false; }
-        if (!filters.statuses[statusOf(site.data)]) { return false; }
-        if (!filters.managers[managerOf(site.data)]) { return false; }
+    // True when the site is let through. "except" names one list to leave out of the test, which
+    // is how that list's own counts are worked out.
+    function passesFilters(site, except) {
+        if (except !== "divisions" && !filters.divisions[divisionOf(site.data)]) { return false; }
+        if (except !== "statuses" && !filters.statuses[statusOf(site.data)]) { return false; }
+        if (except !== "managers" && !filters.managers[managerOf(site.data)]) { return false; }
         if (filters.text !== "" && site.searchText.indexOf(filters.text) === -1) { return false; }
         return true;
     }
@@ -684,6 +813,8 @@
             if (shown) { found.push(site); }
         }
 
+        refreshLists();
+        arrangeTags();
         showResults(found);
     }
 
