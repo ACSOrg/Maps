@@ -5,7 +5,7 @@
 (function () {
     "use strict";
 
-    // One colour per contracts manager, given out in name order.
+    // One colour per name (contracts manager or engineer), given out in name order.
     var PALETTE = [
         "#d32f2f", "#1976d2", "#388e3c", "#f57c00", "#7b1fa2", "#00838f", "#c2185b", "#5d4037",
         "#303f9f", "#689f38", "#e64a19", "#0097a7", "#512da8", "#827717", "#455a64", "#ad1457",
@@ -109,7 +109,8 @@
         off: { divisions: [], statuses: [], managers: [], engineers: [] },
         layersOff: [],
         outlinesOff: false,
-        collapsed: []
+        collapsed: [],
+        colourBy: "manager"     // or "engineer"
     };
     var layerShown = {};        // drawn feature layer -> shown
 
@@ -140,6 +141,7 @@
         prefs.layersOff = namesIn(saved.layersOff);
         prefs.outlinesOff = saved.outlinesOff === true;
         prefs.collapsed = namesIn(saved.collapsed);
+        prefs.colourBy = saved.colourBy === "engineer" ? "engineer" : "manager";
     }
 
     function savePrefs() {
@@ -400,37 +402,73 @@
         return name === "" ? UNASSIGNED : name;
     }
 
-    function addSites(rows) {
-        rows.sort(function (a, b) { return compareJobNumbers(a.job_number, b.job_number); });
+    var managerColours = {};    // contracts manager -> colour
+    var engineerColours = {};   // engineer -> colour
 
-        // Colours by manager, in name order.
-        var names = [];
-        var seen = {};
-        var i;
-        for (i = 0; i < rows.length; i++) {
-            var manager = managerOf(rows[i]);
-            if (!seen[manager]) {
-                seen[manager] = true;
-                if (manager !== UNASSIGNED) { names.push(manager); }
-            }
-        }
+    // A colour for each name, in name order. Unassigned is always grey.
+    function coloursFor(names) {
         names.sort(function (a, b) { return a.localeCompare(b); });
         var colours = {};
-        for (i = 0; i < names.length; i++) {
-            colours[names[i]] = PALETTE[i % PALETTE.length];
+        var next = 0;
+        for (var i = 0; i < names.length; i++) {
+            if (names[i] === UNASSIGNED) { continue; }
+            colours[names[i]] = PALETTE[next % PALETTE.length];
+            next++;
         }
         colours[UNASSIGNED] = UNASSIGNED_COLOUR;
+        return colours;
+    }
 
-        sites = [];
-        for (i = 0; i < rows.length; i++) {
-            sites.push(makeSite(rows[i], colours[managerOf(rows[i])]));
+    // The colour a site is drawn in: its contracts manager's, or its engineer's ("Colour by").
+    // A site with two engineers takes the first one that is ticked, so unticking one engineer
+    // hands the sites they share to the other.
+    function colourOf(site) {
+        if (prefs.colourBy === "engineer") {
+            var names = engineersOf(site.data);
+            for (var i = 0; i < names.length; i++) {
+                if (filters.engineers[names[i]]) { return engineerColours[names[i]] || UNASSIGNED_COLOUR; }
+            }
+            return engineerColours[names[0]] || UNASSIGNED_COLOUR;
+        }
+        return managerColours[managerOf(site.data)] || UNASSIGNED_COLOUR;
+    }
+
+    // Gives every site the colour it should have now (its pin and its outline).
+    function paintSites() {
+        for (var i = 0; i < sites.length; i++) {
+            var site = sites[i];
+            var colour = colourOf(site);
+            if (colour === site.colour) { continue; }
+            site.colour = colour;
+            if (site.pin) { site.pin.style.setProperty("--pin", colour); }
+            if (site.outline) { site.outline.setStyle({ color: colour, fillColor: colour }); }
         }
     }
 
-    function makeSite(data, colour) {
+    function addSites(rows) {
+        rows.sort(function (a, b) { return compareJobNumbers(a.job_number, b.job_number); });
+
+        var managers = {};
+        var engineers = {};
+        var i;
+        for (i = 0; i < rows.length; i++) {
+            managers[managerOf(rows[i])] = true;
+            var named = engineersOf(rows[i]);
+            for (var j = 0; j < named.length; j++) { engineers[named[j]] = true; }
+        }
+        managerColours = coloursFor(Object.keys(managers));
+        engineerColours = coloursFor(Object.keys(engineers));
+
+        sites = [];
+        for (i = 0; i < rows.length; i++) {
+            sites.push(makeSite(rows[i]));
+        }
+    }
+
+    function makeSite(data) {
         var site = {
             data: data,
-            colour: colour,
+            colour: "",
             marker: null,
             outline: null,
             pin: null,
@@ -442,6 +480,9 @@
                 textOf(data.cm), textOf(data.engineer)
             ].join(" ").toLowerCase()
         };
+
+        var colour = colourOf(site);
+        site.colour = colour;
 
         var latitude = Number(data.latitude);
         var longitude = Number(data.longitude);
@@ -866,14 +907,15 @@
     function buildPanel() {
         var i;
 
-        // Contracts managers carry their pin colour.
-        var managerColours = {};
-        for (i = 0; i < sites.length; i++) {
-            managerColours[managerOf(sites[i].data)] = sites[i].colour;
-        }
+        // Contracts managers and engineers carry their colours; only the list the sites are
+        // coloured by shows them (showColourBy).
         for (i = 0; i < LISTS.length; i++) {
-            fillList(LISTS[i], LISTS[i].name === "managers" ? managerColours : null);
+            var colours = null;
+            if (LISTS[i].name === "managers") { colours = managerColours; }
+            if (LISTS[i].name === "engineers") { colours = engineerColours; }
+            fillList(LISTS[i], colours);
         }
+        showColourBy();
 
         // Layers: the site outlines, then each group of drawn features.
         var layerList = byId("layerList");
@@ -941,6 +983,31 @@
         filtersChanged();
     }
 
+    // "Colour by": ticks the right choice and shows the colours beside that list's names.
+    function showColourBy() {
+        var radios = document.querySelectorAll('input[name="colourBy"]');
+        for (var i = 0; i < radios.length; i++) {
+            radios[i].checked = radios[i].value === prefs.colourBy;
+        }
+        var lists = { manager: groupOf("manager"), engineer: groupOf("engineer") };
+        var names = Object.keys(lists);
+        for (var j = 0; j < names.length; j++) {
+            if (!lists[names[j]]) { continue; }
+            if (names[j] === prefs.colourBy) {
+                lists[names[j]].classList.add("colouring");
+            } else {
+                lists[names[j]].classList.remove("colouring");
+            }
+        }
+    }
+
+    function setColourBy(value) {
+        prefs.colourBy = value === "engineer" ? "engineer" : "manager";
+        showColourBy();
+        savePrefs();
+        paintSites();
+    }
+
     // A click on a section's heading folds it away, or brings it back.
     function setGroup(group, open) {
         if (open) { group.classList.remove("collapsed"); } else { group.classList.add("collapsed"); }
@@ -969,6 +1036,8 @@
 
     function applyFilters() {
         if (!map) { return; }
+
+        paintSites();
 
         var found = [];
         for (var i = 0; i < sites.length; i++) {
@@ -1075,6 +1144,14 @@
         byId("engineersAll").addEventListener("click", function () { setAll("engineers", true); filtersChanged(); });
         byId("engineersNone").addEventListener("click", function () { setAll("engineers", false); filtersChanged(); });
         byId("resetButton").addEventListener("click", showEverything);
+
+        var colourChoices = document.querySelectorAll('input[name="colourBy"]');
+        for (var c = 0; c < colourChoices.length; c++) {
+            colourChoices[c].addEventListener("change", function () {
+                if (this.checked) { setColourBy(this.value); }
+            });
+        }
+        showColourBy();
 
         var groups = document.querySelectorAll(".group");
         for (var g = 0; g < groups.length; g++) {
