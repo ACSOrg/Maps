@@ -22,6 +22,7 @@
     var TAG_SIDES = ["tag-right", "tag-left", "tag-top", "tag-bottom"];
     var MAX_RESULTS = 30;
     var LINK_KEY = "liveSiteMap.link";
+    var PREFS_KEY = "liveSiteMap.prefs";
 
     var client = null;
     var map = null;
@@ -36,6 +37,7 @@
         divisions: {},          // name -> shown
         statuses: {},
         managers: {},
+        engineers: {},
         outlines: true,
         text: ""
     };
@@ -97,6 +99,79 @@
         if (isA && !isB) { return -1; }
         if (!isA && isB) { return 1; }
         return String(a).localeCompare(String(b));
+    }
+
+    // ---------------------------------------------------------------- what this person chose last time
+
+    // Kept on the device: the names unticked in each list, the layers switched off and the
+    // sections folded away. Names are kept as "off" so anything new shows without being asked.
+    var prefs = {
+        off: { divisions: [], statuses: [], managers: [], engineers: [] },
+        layersOff: [],
+        outlinesOff: false,
+        collapsed: []
+    };
+    var layerShown = {};        // drawn feature layer -> shown
+
+    function namesIn(value) {
+        var names = [];
+        if (Array.isArray(value)) {
+            for (var i = 0; i < value.length; i++) {
+                if (typeof value[i] === "string") { names.push(value[i]); }
+            }
+        }
+        return names;
+    }
+
+    function loadPrefs() {
+        var saved = null;
+        try {
+            saved = JSON.parse(window.localStorage.getItem(PREFS_KEY) || "null");
+        } catch (problem) {
+            saved = null;
+        }
+        if (!saved || typeof saved !== "object") { return; }
+
+        var off = (saved.off && typeof saved.off === "object") ? saved.off : {};
+        prefs.off.divisions = namesIn(off.divisions);
+        prefs.off.statuses = namesIn(off.statuses);
+        prefs.off.managers = namesIn(off.managers);
+        prefs.off.engineers = namesIn(off.engineers);
+        prefs.layersOff = namesIn(saved.layersOff);
+        prefs.outlinesOff = saved.outlinesOff === true;
+        prefs.collapsed = namesIn(saved.collapsed);
+    }
+
+    function savePrefs() {
+        var i, names;
+        for (i = 0; i < LISTS.length; i++) {
+            var chosen = filters[LISTS[i].name];
+            var off = [];
+            names = Object.keys(chosen);
+            for (var j = 0; j < names.length; j++) {
+                if (!chosen[names[j]]) { off.push(names[j]); }
+            }
+            prefs.off[LISTS[i].name] = off;
+        }
+
+        prefs.layersOff = [];
+        names = Object.keys(layerShown);
+        for (i = 0; i < names.length; i++) {
+            if (!layerShown[names[i]]) { prefs.layersOff.push(names[i]); }
+        }
+        prefs.outlinesOff = !filters.outlines;
+
+        prefs.collapsed = [];
+        var groups = document.querySelectorAll(".group.collapsed");
+        for (i = 0; i < groups.length; i++) {
+            prefs.collapsed.push(groups[i].getAttribute("data-group"));
+        }
+
+        try {
+            window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        } catch (problem) {
+            // The choices just won't be remembered.
+        }
     }
 
     // ---------------------------------------------------------------- the link
@@ -213,6 +288,9 @@
         siteLayer = L.layerGroup().addTo(map);
 
         map.on("zoomend moveend resize", arrangeTags);
+
+        // A click on the map itself (not on a pin) puts the panel away, to give the map the room.
+        map.on("click", function () { setPanel(false); });
     }
 
     // The width a job number takes on a tag, measured once per site.
@@ -633,11 +711,15 @@
 
     // ---------------------------------------------------------------- the panel
 
-    function countBy(readName) {
+    // How many sites carry each name of a list (a site with two engineers counts for both).
+    function countNames(list, onlyThoseLeft) {
         var counts = {};
         for (var i = 0; i < sites.length; i++) {
-            var name = readName(sites[i].data);
-            counts[name] = (counts[name] || 0) + 1;
+            if (onlyThoseLeft && !passesFilters(sites[i], list.name)) { continue; }
+            var names = list.read(sites[i].data);
+            for (var j = 0; j < names.length; j++) {
+                counts[names[j]] = (counts[names[j]] || 0) + 1;
+            }
         }
         return counts;
     }
@@ -673,110 +755,151 @@
         return textOf(data.status) === "" ? "No status" : textOf(data.status);
     }
 
-    // The tick boxes of the three lists that narrow the sites: list -> name -> { row, box, count }.
-    var checkRows = { divisions: {}, statuses: {}, managers: {} };
+    // A site's engineers: the names from "First Engineer, Second Engineer", or Unassigned.
+    function engineersOf(data) {
+        var names = [];
+        var parts = textOf(data.engineer).split(",");
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].trim() !== "") { names.push(parts[i].trim()); }
+        }
+        if (names.length === 0) { names.push(UNASSIGNED); }
+        return names;
+    }
 
-    function fillChecks(listId, listName, counts, chosen) {
-        var list = byId(listId);
-        clear(list);
-        checkRows[listName] = {};
-        var names = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b); });
+    // The four lists that narrow the sites. "read" gives a site's names for the list; a site is
+    // let through when any one of them is ticked.
+    var LISTS = [
+        { name: "divisions", box: "divisionList", group: "division", hideEmpty: false, empty: null,
+          read: function (data) { return [divisionOf(data)]; } },
+        { name: "statuses", box: "statusList", group: "status", hideEmpty: false, empty: null,
+          read: function (data) { return [statusOf(data)]; } },
+        { name: "managers", box: "managerList", group: "manager", hideEmpty: true, empty: "managerEmpty",
+          read: function (data) { return [managerOf(data)]; } },
+        { name: "engineers", box: "engineerList", group: "engineer", hideEmpty: true, empty: "engineerEmpty",
+          read: engineersOf }
+    ];
+
+    function listNamed(name) {
+        for (var i = 0; i < LISTS.length; i++) {
+            if (LISTS[i].name === name) { return LISTS[i]; }
+        }
+        return null;
+    }
+
+    // The tick boxes of those lists: list -> name -> { row, box, count }.
+    var checkRows = { divisions: {}, statuses: {}, managers: {}, engineers: {} };
+
+    function groupOf(name) {
+        return document.querySelector('.group[data-group="' + name + '"]');
+    }
+
+    // Someone changed a tick box: remember it, then redraw.
+    function filtersChanged() {
+        savePrefs();
+        applyFilters();
+    }
+
+    // Fills one list. Names are in order with Unassigned last; a name unticked last time stays unticked.
+    function fillList(list, colours) {
+        var box = byId(list.box);
+        clear(box);
+        checkRows[list.name] = {};
+        filters[list.name] = {};
+
+        var counts = countNames(list, false);
+        var names = Object.keys(counts).sort(function (a, b) {
+            if (a === UNASSIGNED) { return 1; }
+            if (b === UNASSIGNED) { return -1; }
+            return a.localeCompare(b);
+        });
         for (var i = 0; i < names.length; i++) {
             (function (name) {
-                chosen[name] = true;
-                checkRows[listName][name] = addCheck(list, name, counts[name], true, null, function (checked) {
-                    chosen[name] = checked;
-                    applyFilters();
+                var shown = prefs.off[list.name].indexOf(name) === -1;
+                filters[list.name][name] = shown;
+                checkRows[list.name][name] = addCheck(box, name, counts[name], shown, colours ? colours[name] : null, function (checked) {
+                    filters[list.name][name] = checked;
+                    filtersChanged();
                 });
             })(names[i]);
         }
     }
 
-    // Each list follows the others: its counts are the sites left by the other two lists and the
-    // search box. A contracts manager with none left is hidden (and comes back, still ticked or
-    // not as it was, when the other lists let their sites back in).
-    function refreshList(listName, readName, hideEmpty) {
-        var counts = {};
-        var i;
-        for (i = 0; i < sites.length; i++) {
-            if (passesFilters(sites[i], listName)) {
-                var name = readName(sites[i].data);
-                counts[name] = (counts[name] || 0) + 1;
-            }
-        }
-        var names = Object.keys(checkRows[listName]);
+    // Each list follows the others: its counts are the sites left by the other lists and the
+    // search box. In the two long lists a name with no sites left is hidden (and comes back,
+    // still ticked or not as it was, when the other lists let its sites back in).
+    // Gives back true when something in the list is unticked.
+    function refreshList(list) {
+        var counts = countNames(list, true);
+        var names = Object.keys(checkRows[list.name]);
         var anyLeft = false;
-        for (i = 0; i < names.length; i++) {
-            var entry = checkRows[listName][names[i]];
+        var anyOff = false;
+        for (var i = 0; i < names.length; i++) {
+            var entry = checkRows[list.name][names[i]];
             var left = counts[names[i]] || 0;
             if (entry.count) { entry.count.textContent = String(left); }
-            entry.row.hidden = hideEmpty && left === 0;
+            entry.row.hidden = list.hideEmpty && left === 0;
             if (left === 0) { entry.row.classList.add("none-left"); } else { entry.row.classList.remove("none-left"); }
             if (left > 0) { anyLeft = true; }
+            if (!filters[list.name][names[i]]) { anyOff = true; }
         }
-        return anyLeft;
+        if (list.empty) { byId(list.empty).hidden = anyLeft; }
+
+        // Marks the heading, so a folded-away section still says it is holding sites back.
+        var group = groupOf(list.group);
+        if (group) {
+            if (anyOff) { group.classList.add("filtered"); } else { group.classList.remove("filtered"); }
+        }
+        return anyOff;
     }
 
     function refreshLists() {
-        refreshList("divisions", divisionOf, false);
-        refreshList("statuses", statusOf, false);
-        byId("managerNone").hidden = refreshList("managers", managerOf, true);
+        var anyOff = false;
+        for (var i = 0; i < LISTS.length; i++) {
+            if (refreshList(LISTS[i])) { anyOff = true; }
+        }
+        byId("resetButton").hidden = !anyOff;
     }
 
     function buildPanel() {
-        filters.divisions = {};
-        filters.statuses = {};
-        filters.managers = {};
-        fillChecks("divisionList", "divisions", countBy(divisionOf), filters.divisions);
-        fillChecks("statusList", "statuses", countBy(statusOf), filters.statuses);
+        var i;
+
+        // Contracts managers carry their pin colour.
+        var managerColours = {};
+        for (i = 0; i < sites.length; i++) {
+            managerColours[managerOf(sites[i].data)] = sites[i].colour;
+        }
+        for (i = 0; i < LISTS.length; i++) {
+            fillList(LISTS[i], LISTS[i].name === "managers" ? managerColours : null);
+        }
 
         // Layers: the site outlines, then each group of drawn features.
         var layerList = byId("layerList");
         clear(layerList);
         var outlineCount = 0;
-        var i;
         for (i = 0; i < sites.length; i++) {
             if (sites[i].outline) { outlineCount++; }
         }
-        addCheck(layerList, "Site outlines", outlineCount, true, null, function (checked) {
+        filters.outlines = !prefs.outlinesOff;
+        addCheck(layerList, "Site outlines", outlineCount, filters.outlines, null, function (checked) {
             filters.outlines = checked;
-            applyFilters();
+            filtersChanged();
         });
+        layerShown = {};
         var layerNames = Object.keys(featureGroups).sort(function (a, b) { return a.localeCompare(b); });
         for (i = 0; i < layerNames.length; i++) {
             (function (name) {
-                addCheck(layerList, name, featureGroups[name].getLayers().length, true, null, function (checked) {
+                layerShown[name] = prefs.layersOff.indexOf(name) === -1;
+                if (!layerShown[name]) { map.removeLayer(featureGroups[name]); }
+                addCheck(layerList, name, featureGroups[name].getLayers().length, layerShown[name], null, function (checked) {
+                    layerShown[name] = checked;
                     if (checked) {
                         featureGroups[name].addTo(map);
                     } else {
                         map.removeLayer(featureGroups[name]);
                     }
+                    savePrefs();
                 });
             })(layerNames[i]);
-        }
-
-        // Contracts managers, with their pin colour.
-        var managerList = byId("managerList");
-        clear(managerList);
-        checkRows.managers = {};
-        var managerCounts = countBy(managerOf);
-        var managerColours = {};
-        for (i = 0; i < sites.length; i++) {
-            managerColours[managerOf(sites[i].data)] = sites[i].colour;
-        }
-        var managerNames = Object.keys(managerCounts).sort(function (a, b) {
-            if (a === UNASSIGNED) { return 1; }
-            if (b === UNASSIGNED) { return -1; }
-            return a.localeCompare(b);
-        });
-        for (i = 0; i < managerNames.length; i++) {
-            (function (name) {
-                filters.managers[name] = true;
-                checkRows.managers[name] = addCheck(managerList, name, managerCounts[name], true, managerColours[name], function (checked) {
-                    filters.managers[name] = checked;
-                    applyFilters();
-                });
-            })(managerNames[i]);
         }
 
         // Sites that have no location and no postcode that could be found.
@@ -798,13 +921,28 @@
         }
     }
 
-    function setAllManagers(checked) {
-        var names = Object.keys(filters.managers);
+    // All or None for one list.
+    function setAll(listName, checked) {
+        var names = Object.keys(filters[listName]);
         for (var i = 0; i < names.length; i++) {
-            filters.managers[names[i]] = checked;
-            if (checkRows.managers[names[i]]) { checkRows.managers[names[i]].box.checked = checked; }
+            filters[listName][names[i]] = checked;
+            if (checkRows[listName][names[i]]) { checkRows[listName][names[i]].box.checked = checked; }
         }
-        applyFilters();
+    }
+
+    // "Show all sites again": every name in every list ticked.
+    function showEverything() {
+        for (var i = 0; i < LISTS.length; i++) {
+            setAll(LISTS[i].name, true);
+        }
+        filtersChanged();
+    }
+
+    // A click on a section's heading folds it away, or brings it back.
+    function setGroup(group, open) {
+        if (open) { group.classList.remove("collapsed"); } else { group.classList.add("collapsed"); }
+        var toggle = group.querySelector(".group-toggle");
+        if (toggle) { toggle.setAttribute("aria-expanded", open ? "true" : "false"); }
     }
 
     // ---------------------------------------------------------------- filtering and search
@@ -812,9 +950,16 @@
     // True when the site is let through. "except" names one list to leave out of the test, which
     // is how that list's own counts are worked out.
     function passesFilters(site, except) {
-        if (except !== "divisions" && !filters.divisions[divisionOf(site.data)]) { return false; }
-        if (except !== "statuses" && !filters.statuses[statusOf(site.data)]) { return false; }
-        if (except !== "managers" && !filters.managers[managerOf(site.data)]) { return false; }
+        for (var i = 0; i < LISTS.length; i++) {
+            if (LISTS[i].name === except) { continue; }
+            var names = LISTS[i].read(site.data);
+            var chosen = filters[LISTS[i].name];
+            var anyTicked = false;
+            for (var j = 0; j < names.length && !anyTicked; j++) {
+                if (chosen[names[j]]) { anyTicked = true; }
+            }
+            if (!anyTicked) { return false; }
+        }
         if (filters.text !== "" && site.searchText.indexOf(filters.text) === -1) { return false; }
         return true;
     }
@@ -920,8 +1065,24 @@
             auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
         });
 
-        byId("managersAll").addEventListener("click", function () { setAllManagers(true); });
-        byId("managersNone").addEventListener("click", function () { setAllManagers(false); });
+        loadPrefs();
+
+        byId("managersAll").addEventListener("click", function () { setAll("managers", true); filtersChanged(); });
+        byId("managersNone").addEventListener("click", function () { setAll("managers", false); filtersChanged(); });
+        byId("engineersAll").addEventListener("click", function () { setAll("engineers", true); filtersChanged(); });
+        byId("engineersNone").addEventListener("click", function () { setAll("engineers", false); filtersChanged(); });
+        byId("resetButton").addEventListener("click", showEverything);
+
+        var groups = document.querySelectorAll(".group");
+        for (var g = 0; g < groups.length; g++) {
+            (function (group) {
+                setGroup(group, prefs.collapsed.indexOf(group.getAttribute("data-group")) === -1);
+                group.querySelector(".group-toggle").addEventListener("click", function () {
+                    setGroup(group, group.classList.contains("collapsed"));
+                    savePrefs();
+                });
+            })(groups[g]);
+        }
         byId("panelButton").addEventListener("click", function () {
             setPanel(byId("app").classList.contains("panel-closed"));
         });

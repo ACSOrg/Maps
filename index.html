@@ -34,31 +34,58 @@
                 <label class="field-label" for="searchBox">Find a site</label>
                 <input id="searchBox" type="search" placeholder="Job number, name, postcode, person" autocomplete="off">
                 <ul id="searchResults" class="results" hidden></ul>
+                <button id="resetButton" type="button" class="link-button reset" hidden>Show all sites again</button>
             </section>
 
-            <section>
-                <h2>Division</h2>
-                <div id="divisionList" class="checks"></div>
-            </section>
-
-            <section>
-                <h2>Status</h2>
-                <div id="statusList" class="checks"></div>
-            </section>
-
-            <section>
-                <h2>Layers</h2>
-                <div id="layerList" class="checks"></div>
-            </section>
-
-            <section>
+            <section class="group" data-group="division">
                 <div class="heading-row">
-                    <h2>Contracts Manager</h2>
-                    <button id="managersAll" type="button" class="link-button">All</button>
-                    <button id="managersNone" type="button" class="link-button">None</button>
+                    <h2><button type="button" class="group-toggle" aria-expanded="true">Division</button></h2>
                 </div>
-                <div id="managerList" class="checks"></div>
-                <p id="managerNone" class="muted-note" hidden>No sites are left by the choices above.</p>
+                <div class="group-body">
+                    <div id="divisionList" class="checks"></div>
+                </div>
+            </section>
+
+            <section class="group" data-group="status">
+                <div class="heading-row">
+                    <h2><button type="button" class="group-toggle" aria-expanded="true">Status</button></h2>
+                </div>
+                <div class="group-body">
+                    <div id="statusList" class="checks"></div>
+                </div>
+            </section>
+
+            <section class="group" data-group="layers">
+                <div class="heading-row">
+                    <h2><button type="button" class="group-toggle" aria-expanded="true">Layers</button></h2>
+                </div>
+                <div class="group-body">
+                    <div id="layerList" class="checks"></div>
+                </div>
+            </section>
+
+            <section class="group" data-group="manager">
+                <div class="heading-row">
+                    <h2><button type="button" class="group-toggle" aria-expanded="true">Contracts Manager</button></h2>
+                    <button id="managersAll" type="button" class="link-button group-tool">All</button>
+                    <button id="managersNone" type="button" class="link-button group-tool">None</button>
+                </div>
+                <div class="group-body">
+                    <div id="managerList" class="checks"></div>
+                    <p id="managerEmpty" class="muted-note" hidden>No sites are left by the other choices.</p>
+                </div>
+            </section>
+
+            <section class="group" data-group="engineer">
+                <div class="heading-row">
+                    <h2><button type="button" class="group-toggle" aria-expanded="true">Engineer</button></h2>
+                    <button id="engineersAll" type="button" class="link-button group-tool">All</button>
+                    <button id="engineersNone" type="button" class="link-button group-tool">None</button>
+                </div>
+                <div class="group-body">
+                    <div id="engineerList" class="checks"></div>
+                    <p id="engineerEmpty" class="muted-note" hidden>No sites are left by the other choices.</p>
+                </div>
             </section>
 
             <section id="unplacedSection" hidden>

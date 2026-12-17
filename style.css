@@ -117,6 +117,37 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
 .heading-row { display: flex; align-items: baseline; gap: 4px; }
 .heading-row h2 { flex: 1; }
 
+/* A section's heading is a button that folds the section away. */
+.group-toggle {
+    display: flex; align-items: center; gap: 6px;
+    width: 100%;
+    border: none; background: none; padding: 0;
+    font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; text-align: left;
+    cursor: pointer;
+}
+.group-toggle:hover { color: var(--text); }
+.group-toggle::before {
+    content: "";
+    flex: none;
+    width: 0; height: 0;
+    border: 4px solid transparent;
+    border-top-color: currentColor;
+    margin-top: 4px;
+}
+.group.collapsed .group-toggle::before { border-top-color: transparent; border-left-color: currentColor; margin-top: 0; margin-left: 3px; margin-right: -3px; }
+.group.collapsed .group-body, .group.collapsed .group-tool { display: none; }
+.group.collapsed { padding-bottom: 6px; }
+
+/* Something in the section is unticked. */
+.group.filtered .group-toggle::after {
+    content: "filtered";
+    font-size: 10px; text-transform: none; letter-spacing: 0;
+    background: var(--accent); color: #fff;
+    border-radius: 8px; padding: 0 6px;
+}
+
+button.reset { padding: 0 0 8px; }
+
 .field-label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
 
 #searchBox {
