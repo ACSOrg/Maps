@@ -1,7 +1,7 @@
 // Live Site Map.
-// Shows nothing until the PIN is entered. The PIN is checked by the map's database, never here:
-// a right PIN is answered with a pass, kept on this device, and every piece of data is then
-// read with that pass. Text from the data is always put on the page as text (never as HTML).
+// Shows nothing unless it is opened from the map's link. The link ends in a code; the map's
+// database checks it, never this page, and every piece of data is read with it. Text from the
+// data is always put on the page as text (never as HTML).
 (function () {
     "use strict";
 
@@ -17,11 +17,11 @@
     // Job numbers show on the pins from this zoom inwards; further out the pins are dots.
     var LABEL_ZOOM = 11;
     var MAX_RESULTS = 30;
-    var PASS_KEY = "liveSiteMap.pass";
+    var LINK_KEY = "liveSiteMap.link";
 
     var client = null;
     var map = null;
-    var pass = "";              // given by the database for a right PIN
+    var linkCode = "";          // the code off the end of the map's link
 
     var siteLayer = null;       // the pins that pass the filters
     var outlineLayer = null;    // their outlines
@@ -68,18 +68,14 @@
         }
     }
 
-    function showSignIn(message, problem, allowButton) {
+    // The card shown instead of the map: no link, a link that has stopped working, or a fault.
+    function showSignIn(message, problem) {
         byId("app").hidden = true;
         byId("signIn").hidden = false;
-        byId("signInText").textContent = message || "Enter the PIN to see the map.";
-        byId("pinRow").hidden = (allowButton === false);
+        byId("signInText").textContent = message || "This map opens from its link. Ask the IT department for the link.";
         var problemBox = byId("signInProblem");
         problemBox.textContent = problem || "";
         problemBox.hidden = !problem;
-        if (allowButton !== false) {
-            byId("pinBox").value = "";
-            byId("pinBox").focus();
-        }
     }
 
     function showApp() {
@@ -99,82 +95,40 @@
         return String(a).localeCompare(String(b));
     }
 
-    // ---------------------------------------------------------------- the PIN
+    // ---------------------------------------------------------------- the link
 
-    function savedPass() {
+    function savedCode() {
         try {
-            return textOf(window.localStorage.getItem(PASS_KEY));
+            return textOf(window.localStorage.getItem(LINK_KEY));
         } catch (problem) {
             return "";
         }
     }
 
-    function keepPass(value) {
+    function keepCode(value) {
         try {
             if (value) {
-                window.localStorage.setItem(PASS_KEY, value);
+                window.localStorage.setItem(LINK_KEY, value);
             } else {
-                window.localStorage.removeItem(PASS_KEY);
+                window.localStorage.removeItem(LINK_KEY);
             }
         } catch (problem) {
-            // The pass just won't be remembered: the PIN is asked for again next time.
+            // The code just won't be remembered: the link is needed again next time.
         }
     }
 
-    function pinProblem(reason) {
-        if (reason === "locked") { return "Too many wrong PINs have been tried. Wait 15 minutes, then try again."; }
-        if (reason === "unset") { return "The map's PIN has not been set yet."; }
-        return "That PIN isn't right.";
-    }
+    // The link people are given ends in the code: .../Maps/#code. What follows the # is never
+    // sent to the site that serves this page. The code is kept on this device, so the plain
+    // address works here afterwards, and it is taken out of the address bar so a screenshot or
+    // a shared screen doesn't give it away.
+    function codeFromAddress() {
+        var code = textOf(window.location.hash).replace(/^#/, "");
+        if (!code) { return ""; }
 
-    async function openWithPin() {
-        var pin = byId("pinBox").value.trim();
-        if (!/^[0-9]{4,12}$/.test(pin)) {
-            showSignIn(null, "Enter the PIN: numbers only.");
-            return;
+        if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
         }
-
-        byId("signInButton").disabled = true;
-        byId("signInProblem").hidden = true;
-
-        var result;
-        try {
-            result = await client.rpc("live_map_open", { pin: pin });
-        } catch (problem) {
-            result = { error: problem };
-        }
-
-        byId("signInButton").disabled = false;
-
-        if (result.error || !result.data) {
-            showSignIn(null, "The PIN could not be checked. Try again in a moment.");
-            return;
-        }
-        if (!result.data.ok) {
-            showSignIn(null, pinProblem(result.data.reason));
-            return;
-        }
-
-        pass = textOf(result.data.pass);
-        keepPass(pass);
-        byId("pinBox").value = "";
-        showApp();
-        loadMap();
-    }
-
-    // Lock: this device's pass is thrown away, here and in the database.
-    function lock() {
-        var old = pass;
-        pass = "";
-        keepPass("");
-
-        function startClean() {
-            // Nothing from the map is left on the page.
-            window.location.reload();
-        }
-
-        if (!old) { startClean(); return; }
-        client.rpc("live_map_close", { pass: old }).then(startClean, startClean);
+        return /^[0-9a-fA-F-]{32,36}$/.test(code) ? code : "";
     }
 
     // ---------------------------------------------------------------- reading the data
@@ -184,7 +138,7 @@
 
         var result;
         try {
-            result = await client.rpc("live_map_read", { pass: pass });
+            result = await client.rpc("live_map_read", { link: linkCode });
         } catch (problem) {
             result = { error: problem };
         }
@@ -194,10 +148,10 @@
             return;
         }
         if (!result.data.ok) {
-            // The pass has run out, or the PIN has been changed.
-            pass = "";
-            keepPass("");
-            showSignIn("Enter the PIN again to see the map.", "");
+            // Not the map's link, or a new link has been made since this one.
+            linkCode = "";
+            keepCode("");
+            showSignIn("This link no longer works. Ask the IT department for the new one.", "");
             return;
         }
 
@@ -413,7 +367,7 @@
     function loadPeople(site, box) {
         box.textContent = "Loading…";
 
-        client.rpc("live_map_people", { pass: pass, job: site.data.job_id })
+        client.rpc("live_map_people", { link: linkCode, job: site.data.job_id })
             .then(function (result) {
                 clear(box);
 
@@ -804,16 +758,11 @@
             return;
         }
 
-        // Nobody signs in to an account: the PIN's pass is all there is.
+        // Nobody signs in to an account: the link's code is all there is.
         client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey, {
             auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
         });
 
-        byId("signInButton").addEventListener("click", openWithPin);
-        byId("pinBox").addEventListener("keydown", function (event) {
-            if (event.key === "Enter") { openWithPin(); }
-        });
-        byId("signOutButton").addEventListener("click", lock);
         byId("managersAll").addEventListener("click", function () { setAllManagers(true); });
         byId("managersNone").addEventListener("click", function () { setAllManagers(false); });
         byId("panelButton").addEventListener("click", function () {
@@ -826,13 +775,15 @@
 
         if (window.matchMedia("(max-width: 700px)").matches) { setPanel(false); }
 
-        pass = savedPass();
-        if (pass) {
-            showApp();
-            loadMap();
-        } else {
+        // A code on the address wins over one kept from an earlier visit.
+        linkCode = codeFromAddress() || savedCode();
+        if (!linkCode) {
             showSignIn();
+            return;
         }
+        keepCode(linkCode);
+        showApp();
+        loadMap();
     }
 
     start();

@@ -2,9 +2,9 @@
 
 The web page for Advance Construction Scotland's staff sites map.
 
-This repository holds the page only. It contains no site data and no PIN. The page shows nothing
-until the map's PIN is entered; the PIN is checked by a separate, access-controlled data service,
-and the sites are then read from it.
+This repository holds the page only. It contains no site data. The page shows nothing
+unless it is opened from the map's link, which ends in a code; the code is checked by a separate,
+access-controlled data service, and the sites are then read from it.
 
 ## Files
 
@@ -17,4 +17,4 @@ and the sites are then read from it.
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 
-Never put a secret key, the PIN, or any site data, in this repository.
+Never put a secret key, the map's link, or any site data, in this repository.
