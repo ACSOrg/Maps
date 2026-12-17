@@ -258,6 +258,21 @@ details summary { cursor: pointer; padding: 3px 0; }
 .leaflet-marker-icon.site-marker:hover { z-index: 100000 !important; }
 .pin:not(.tag-right):not(.tag-left):not(.tag-top):not(.tag-bottom):hover .tag { display: block; left: 11px; top: -9px; }
 
+/* The Map / Satellite button, top right of the map. */
+.view-switch {
+    padding: 7px 12px;
+    border: 2px solid rgba(0, 0, 0, 0.3);
+    border-radius: 4px;
+    background: #fff;
+    background-clip: padding-box;
+    color: #222;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.view-switch:hover { background: #f4f4f4; }
+
 /* ---- Pop-ups ---- */
 
 .site-popup { min-width: 230px; }

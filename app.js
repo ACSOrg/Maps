@@ -113,7 +113,8 @@
         layersOff: [],
         outlinesOff: false,
         collapsed: [],
-        colourBy: "manager"     // or "engineer"
+        colourBy: "manager",    // or "engineer"
+        satellite: false        // the satellite view instead of the map
     };
     var layerShown = {};        // drawn feature layer -> shown
 
@@ -145,6 +146,7 @@
         prefs.outlinesOff = saved.outlinesOff === true;
         prefs.collapsed = namesIn(saved.collapsed);
         prefs.colourBy = saved.colourBy === "engineer" ? "engineer" : "manager";
+        prefs.satellite = saved.satellite === true;
     }
 
     function savePrefs() {
@@ -275,15 +277,63 @@
 
     // ---------------------------------------------------------------- the map
 
+    var streetView = null;      // the ordinary map
+    var satelliteView = null;   // satellite photographs with place names
+    var viewButton = null;
+
+    // Shows the map or the satellite view, whichever is chosen, and words the button to match.
+    function showView() {
+        var wanted = prefs.satellite ? satelliteView : streetView;
+        var other = prefs.satellite ? streetView : satelliteView;
+        if (map.hasLayer(other)) { map.removeLayer(other); }
+        if (!map.hasLayer(wanted)) { map.addLayer(wanted); }
+
+        viewButton.textContent = prefs.satellite ? "Map" : "Satellite";
+        viewButton.title = prefs.satellite ? "Switch to the map" : "Switch to the satellite view";
+    }
+
     function buildMap() {
         if (map) { return; }
 
         map = L.map("map", { zoomControl: true }).setView([56.0, -3.9], 8);
 
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        streetView = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
             maxZoom: 19,
             attribution: "&copy; OpenStreetMap contributors"
-        }).addTo(map);
+        });
+
+        // Satellite: the photographs, with place names over them so it is clear where you are.
+        var esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+        satelliteView = L.layerGroup([
+            L.tileLayer(esri + "World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+                maxZoom: 19,
+                maxNativeZoom: 18,
+                attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics"
+            }),
+            L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", {
+                maxZoom: 19,
+                maxNativeZoom: 18,
+                zIndex: 2
+            })
+        ]);
+
+        // The button, top right, that switches between the two. It names the view it goes to.
+        var ViewSwitch = L.Control.extend({
+            options: { position: "topright" },
+            onAdd: function () {
+                viewButton = L.DomUtil.create("button", "view-switch");
+                viewButton.type = "button";
+                L.DomEvent.disableClickPropagation(viewButton);
+                L.DomEvent.on(viewButton, "click", function () {
+                    prefs.satellite = !prefs.satellite;
+                    showView();
+                    savePrefs();
+                });
+                return viewButton;
+            }
+        });
+        map.addControl(new ViewSwitch());
+        showView();
 
         // Drawn features (circles and the like) sit under the sites, so a site can always be clicked.
         map.createPane("features");
