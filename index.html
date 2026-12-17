@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'">
+    <title>Live Site Map</title>
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- Shown until someone signs in, and for any message that stops the map opening. -->
+    <main id="signIn" class="sign-in" hidden>
+        <div class="sign-in-card">
+            <h1>Live Site Map</h1>
+            <p id="signInText">Sign in with your work account to see the map.</p>
+            <button id="signInButton" type="button" class="primary">Sign in with Microsoft</button>
+            <p id="signInProblem" class="problem" hidden></p>
+        </div>
+    </main>
+
+    <div id="app" class="app" hidden>
+        <header class="top-bar">
+            <button id="panelButton" type="button" class="icon-button" aria-label="Show or hide the layers panel" aria-expanded="true">&#9776;</button>
+            <h1>Live Site Map</h1>
+            <span id="updatedText" class="updated"></span>
+            <span class="spacer"></span>
+            <span id="userText" class="user"></span>
+            <button id="signOutButton" type="button">Sign out</button>
+        </header>
+
+        <aside id="panel" class="panel">
+            <section>
+                <label class="field-label" for="searchBox">Find a site</label>
+                <input id="searchBox" type="search" placeholder="Job number, name, postcode, person" autocomplete="off">
+                <ul id="searchResults" class="results" hidden></ul>
+            </section>
+
+            <section>
+                <h2>Division</h2>
+                <div id="divisionList" class="checks"></div>
+            </section>
+
+            <section>
+                <h2>Status</h2>
+                <div id="statusList" class="checks"></div>
+            </section>
+
+            <section>
+                <h2>Layers</h2>
+                <div id="layerList" class="checks"></div>
+            </section>
+
+            <section>
+                <div class="heading-row">
+                    <h2>Contracts Manager</h2>
+                    <button id="managersAll" type="button" class="link-button">All</button>
+                    <button id="managersNone" type="button" class="link-button">None</button>
+                </div>
+                <div id="managerList" class="checks"></div>
+            </section>
+
+            <section id="unplacedSection" hidden>
+                <details>
+                    <summary id="unplacedSummary"></summary>
+                    <ul id="unplacedList" class="plain-list"></ul>
+                </details>
+            </section>
+        </aside>
+
+        <div id="map" class="map"></div>
+        <div id="statusBar" class="status-bar" hidden></div>
+    </div>
+
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="vendor/supabase/supabase.js"></script>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
