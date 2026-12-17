@@ -1,7 +1,7 @@
 // Live Site Map.
-// Shows nothing until a member of staff signs in; every piece of data is then read from the
-// map's database, which only answers signed-in staff. Text from the data is always put on the
-// page as text (never as HTML).
+// Shows nothing until the PIN is entered. The PIN is checked by the map's database, never here:
+// a right PIN is answered with a pass, kept on this device, and every piece of data is then
+// read with that pass. Text from the data is always put on the page as text (never as HTML).
 (function () {
     "use strict";
 
@@ -16,12 +16,12 @@
 
     // Job numbers show on the pins from this zoom inwards; further out the pins are dots.
     var LABEL_ZOOM = 11;
-    var PAGE_SIZE = 1000;
     var MAX_RESULTS = 30;
+    var PASS_KEY = "liveSiteMap.pass";
 
     var client = null;
     var map = null;
-    var signedInUserId = null;
+    var pass = "";              // given by the database for a right PIN
 
     var siteLayer = null;       // the pins that pass the filters
     var outlineLayer = null;    // their outlines
@@ -71,11 +71,15 @@
     function showSignIn(message, problem, allowButton) {
         byId("app").hidden = true;
         byId("signIn").hidden = false;
-        byId("signInText").textContent = message || "Sign in with your work account to see the map.";
-        byId("signInButton").hidden = (allowButton === false);
+        byId("signInText").textContent = message || "Enter the PIN to see the map.";
+        byId("pinRow").hidden = (allowButton === false);
         var problemBox = byId("signInProblem");
         problemBox.textContent = problem || "";
         problemBox.hidden = !problem;
+        if (allowButton !== false) {
+            byId("pinBox").value = "";
+            byId("pinBox").focus();
+        }
     }
 
     function showApp() {
@@ -95,109 +99,117 @@
         return String(a).localeCompare(String(b));
     }
 
-    // ---------------------------------------------------------------- signing in
+    // ---------------------------------------------------------------- the PIN
 
-    var pendingProblem = "";
-
-    // A failed sign-in comes back with its reason in the address. Read it, then tidy the address.
-    function readSignInProblem() {
-        var problem = "";
-        var places = [window.location.search, window.location.hash];
-        for (var i = 0; i < places.length; i++) {
-            var raw = places[i];
-            if (!raw || raw.length < 2) { continue; }
-            var values = new URLSearchParams(raw.substring(1));
-            if (values.get("error_description")) {
-                problem = values.get("error_description");
-            } else if (values.get("error")) {
-                problem = values.get("error");
-            }
+    function savedPass() {
+        try {
+            return textOf(window.localStorage.getItem(PASS_KEY));
+        } catch (problem) {
+            return "";
         }
-        if (problem && window.history && window.history.replaceState) {
-            window.history.replaceState(null, "", window.location.pathname);
+    }
+
+    function keepPass(value) {
+        try {
+            if (value) {
+                window.localStorage.setItem(PASS_KEY, value);
+            } else {
+                window.localStorage.removeItem(PASS_KEY);
+            }
+        } catch (problem) {
+            // The pass just won't be remembered: the PIN is asked for again next time.
         }
-        return problem;
     }
 
-    function signIn() {
-        byId("signInProblem").hidden = true;
-        client.auth.signInWithOAuth({
-            provider: "azure",
-            options: {
-                scopes: "email",
-                redirectTo: window.location.origin + window.location.pathname
-            }
-        }).then(function (result) {
-            if (result.error) {
-                showSignIn(null, "Sign-in could not start: " + result.error.message);
-            }
-        });
+    function pinProblem(reason) {
+        if (reason === "locked") { return "Too many wrong PINs have been tried. Wait 15 minutes, then try again."; }
+        if (reason === "unset") { return "The map's PIN has not been set yet."; }
+        return "That PIN isn't right.";
     }
 
-    function signOut() {
-        client.auth.signOut().then(function () {
-            // Start clean, so nothing from the map is left on the page.
-            window.location.reload();
-        });
-    }
-
-    function sessionChanged(session) {
-        if (!session) {
-            signedInUserId = null;
-            showSignIn(null, pendingProblem);
-            pendingProblem = "";
+    async function openWithPin() {
+        var pin = byId("pinBox").value.trim();
+        if (!/^[0-9]{4,12}$/.test(pin)) {
+            showSignIn(null, "Enter the PIN: numbers only.");
             return;
         }
 
-        // A refreshed session for the same person: nothing to reload.
-        if (signedInUserId === session.user.id) { return; }
-        signedInUserId = session.user.id;
+        byId("signInButton").disabled = true;
+        byId("signInProblem").hidden = true;
 
-        byId("userText").textContent = textOf(session.user.email);
+        var result;
+        try {
+            result = await client.rpc("live_map_open", { pin: pin });
+        } catch (problem) {
+            result = { error: problem };
+        }
+
+        byId("signInButton").disabled = false;
+
+        if (result.error || !result.data) {
+            showSignIn(null, "The PIN could not be checked. Try again in a moment.");
+            return;
+        }
+        if (!result.data.ok) {
+            showSignIn(null, pinProblem(result.data.reason));
+            return;
+        }
+
+        pass = textOf(result.data.pass);
+        keepPass(pass);
+        byId("pinBox").value = "";
         showApp();
         loadMap();
     }
 
-    // ---------------------------------------------------------------- reading the data
+    // Lock: this device's pass is thrown away, here and in the database.
+    function lock() {
+        var old = pass;
+        pass = "";
+        keepPass("");
 
-    // Reads a whole table, a page at a time.
-    async function readAll(table, orderColumn) {
-        var rows = [];
-        var from = 0;
-        while (true) {
-            var result = await client.from(table).select("*").order(orderColumn).range(from, from + PAGE_SIZE - 1);
-            if (result.error) { throw new Error(result.error.message); }
-            for (var i = 0; i < result.data.length; i++) { rows.push(result.data[i]); }
-            if (result.data.length < PAGE_SIZE) { break; }
-            from += PAGE_SIZE;
+        function startClean() {
+            // Nothing from the map is left on the page.
+            window.location.reload();
         }
-        return rows;
+
+        if (!old) { startClean(); return; }
+        client.rpc("live_map_close", { pass: old }).then(startClean, startClean);
     }
+
+    // ---------------------------------------------------------------- reading the data
 
     async function loadMap() {
         setStatus("Loading the sites…");
 
-        var siteRows, featureRows, updateRows;
+        var result;
         try {
-            var answers = await Promise.all([
-                readAll("live_map_site", "job_id"),
-                readAll("live_map_feature", "feature_id"),
-                readAll("live_map_update", "id")
-            ]);
-            siteRows = answers[0];
-            featureRows = answers[1];
-            updateRows = answers[2];
+            result = await client.rpc("live_map_read", { pass: pass });
         } catch (problem) {
-            setStatus("The map could not be loaded: " + problem.message);
+            result = { error: problem };
+        }
+
+        if (result.error || !result.data) {
+            setStatus("The map could not be loaded. Refresh the page to try again.");
             return;
         }
+        if (!result.data.ok) {
+            // The pass has run out, or the PIN has been changed.
+            pass = "";
+            keepPass("");
+            showSignIn("Enter the PIN again to see the map.", "");
+            return;
+        }
+
+        var siteRows = result.data.sites || [];
+        var featureRows = result.data.features || [];
+        var updateRows = result.data.update ? [result.data.update] : [];
 
         buildMap();
         showUpdated(updateRows);
 
         if (siteRows.length === 0) {
-            // The database gives an empty answer, not an error, to an account it doesn't allow.
-            setStatus("There are no sites to show. Either the map has not been updated yet, or your account is not allowed to see it.");
+            setStatus("There are no sites to show. The map has not been updated yet.");
             return;
         }
 
@@ -401,31 +413,28 @@
     function loadPeople(site, box) {
         box.textContent = "Loading…";
 
-        client.from("live_map_person")
-            .select("person_name, job_title, plant, kind")
-            .eq("job_id", site.data.job_id)
-            .order("kind", { ascending: false })
-            .order("job_title")
-            .order("person_name")
+        client.rpc("live_map_people", { pass: pass, job: site.data.job_id })
             .then(function (result) {
                 clear(box);
 
-                if (result.error) {
+                if (result.error || !result.data || !result.data.ok) {
                     box.textContent = "The people on this site could not be loaded.";
                     return;
                 }
-                if (result.data.length === 0) {
+
+                var people = result.data.people || [];
+                if (people.length === 0) {
                     box.textContent = "Nobody is down for this site today.";
                     return;
                 }
 
                 var staff = [];
                 var labour = [];
-                for (var i = 0; i < result.data.length; i++) {
-                    if (textOf(result.data[i].kind).toLowerCase() === "labour") {
-                        labour.push(result.data[i]);
+                for (var i = 0; i < people.length; i++) {
+                    if (textOf(people[i].kind).toLowerCase() === "labour") {
+                        labour.push(people[i]);
                     } else {
-                        staff.push(result.data[i]);
+                        staff.push(people[i]);
                     }
                 }
 
@@ -795,11 +804,16 @@
             return;
         }
 
-        client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey);
-        pendingProblem = readSignInProblem();
+        // Nobody signs in to an account: the PIN's pass is all there is.
+        client = window.supabase.createClient(config.supabaseUrl, config.supabaseKey, {
+            auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+        });
 
-        byId("signInButton").addEventListener("click", signIn);
-        byId("signOutButton").addEventListener("click", signOut);
+        byId("signInButton").addEventListener("click", openWithPin);
+        byId("pinBox").addEventListener("keydown", function (event) {
+            if (event.key === "Enter") { openWithPin(); }
+        });
+        byId("signOutButton").addEventListener("click", lock);
         byId("managersAll").addEventListener("click", function () { setAllManagers(true); });
         byId("managersNone").addEventListener("click", function () { setAllManagers(false); });
         byId("panelButton").addEventListener("click", function () {
@@ -812,11 +826,13 @@
 
         if (window.matchMedia("(max-width: 700px)").matches) { setPanel(false); }
 
-        // Tells us straight away whether someone is signed in, and again whenever that changes.
-        // The work is done a moment later, outside the callback, as the library asks.
-        client.auth.onAuthStateChange(function (event, session) {
-            window.setTimeout(function () { sessionChanged(session); }, 0);
-        });
+        pass = savedPass();
+        if (pass) {
+            showApp();
+            loadMap();
+        } else {
+            showSignIn();
+        }
     }
 
     start();

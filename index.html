@@ -12,12 +12,15 @@
 </head>
 <body>
 
-    <!-- Shown until someone signs in, and for any message that stops the map opening. -->
+    <!-- Shown until the PIN is entered, and for any message that stops the map opening. -->
     <main id="signIn" class="sign-in" hidden>
         <div class="sign-in-card">
             <h1>Live Site Map</h1>
-            <p id="signInText">Sign in with your work account to see the map.</p>
-            <button id="signInButton" type="button" class="primary">Sign in with Microsoft</button>
+            <p id="signInText">Enter the PIN to see the map.</p>
+            <div id="pinRow" class="pin-row">
+                <input id="pinBox" type="password" inputmode="numeric" maxlength="12" autocomplete="off" aria-label="PIN" placeholder="PIN">
+                <button id="signInButton" type="button" class="primary">Open the map</button>
+            </div>
             <p id="signInProblem" class="problem" hidden></p>
         </div>
     </main>
@@ -28,8 +31,7 @@
             <h1>Live Site Map</h1>
             <span id="updatedText" class="updated"></span>
             <span class="spacer"></span>
-            <span id="userText" class="user"></span>
-            <button id="signOutButton" type="button">Sign out</button>
+            <button id="signOutButton" type="button" title="Ask for the PIN again on this device">Lock</button>
         </header>
 
         <aside id="panel" class="panel">
