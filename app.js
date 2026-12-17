@@ -5,7 +5,8 @@
 (function () {
     "use strict";
 
-    // One colour per name (contracts manager or engineer), given out in name order.
+    // A contracts manager or engineer is drawn in their own colour from the ERP, which comes with
+    // the map's data. Anyone without one gets a colour from this list, given out in name order.
     var PALETTE = [
         "#d32f2f", "#1976d2", "#388e3c", "#f57c00", "#7b1fa2", "#00838f", "#c2185b", "#5d4037",
         "#303f9f", "#689f38", "#e64a19", "#0097a7", "#512da8", "#827717", "#455a64", "#ad1457",
@@ -13,6 +14,8 @@
     ];
     var UNASSIGNED = "Unassigned";
     var UNASSIGNED_COLOUR = "#757575";
+    var HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+    var DARK_TEXT = "#222222";  // writing on, or in place of, a colour too pale for white
 
     // A pin is a dot on the site with its job number on a tag beside it. These match style.css.
     var DOT_RADIUS = 8;
@@ -249,7 +252,7 @@
         }
 
         addFeatures(featureRows);
-        addSites(siteRows);
+        addSites(siteRows, result.data.update ? result.data.update.colours : null);
         buildPanel();
         applyFilters();
         fitToSites();
@@ -405,18 +408,68 @@
     var managerColours = {};    // contracts manager -> colour
     var engineerColours = {};   // engineer -> colour
 
-    // A colour for each name, in name order. Unassigned is always grey.
-    function coloursFor(names) {
+    // The red, green and blue of "#rrggbb".
+    function partsOf(colour) {
+        return [parseInt(colour.substr(1, 2), 16), parseInt(colour.substr(3, 2), 16), parseInt(colour.substr(5, 2), 16)];
+    }
+
+    // True for a colour too pale to carry white writing.
+    function isPale(colour) {
+        var parts = partsOf(colour);
+        return (parts[0] * 299 + parts[1] * 587 + parts[2] * 114) / 1000 > 160;
+    }
+
+    // True when two colours are close enough to be taken for each other on the map.
+    function alike(first, second) {
+        var a = partsOf(first);
+        var b = partsOf(second);
+        return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 90;
+    }
+
+    // A colour for each name. "given" is the ERP's own colours ({ name: "#rrggbb" }); a name
+    // without one gets a colour from the list, in name order, leaving out any the ERP's colours
+    // could be taken for. Unassigned is always grey.
+    function coloursFor(names, given) {
         names.sort(function (a, b) { return a.localeCompare(b); });
         var colours = {};
+        var own = [];
+        var i;
+        for (i = 0; i < names.length; i++) {
+            var name = names[i];
+            if (name === UNASSIGNED || !given || !Object.prototype.hasOwnProperty.call(given, name)) { continue; }
+            if (typeof given[name] === "string" && HEX_COLOUR.test(given[name])) {
+                colours[name] = given[name].toLowerCase();
+                own.push(colours[name]);
+            }
+        }
+
+        var spare = [];
+        for (i = 0; i < PALETTE.length; i++) {
+            var taken = false;
+            for (var j = 0; j < own.length; j++) {
+                if (alike(PALETTE[i], own[j])) { taken = true; break; }
+            }
+            if (!taken) { spare.push(PALETTE[i]); }
+        }
+        if (spare.length === 0) { spare = PALETTE; }
+
         var next = 0;
-        for (var i = 0; i < names.length; i++) {
-            if (names[i] === UNASSIGNED) { continue; }
-            colours[names[i]] = PALETTE[next % PALETTE.length];
+        for (i = 0; i < names.length; i++) {
+            if (names[i] === UNASSIGNED || Object.prototype.hasOwnProperty.call(colours, names[i])) { continue; }
+            colours[names[i]] = spare[next % spare.length];
             next++;
         }
         colours[UNASSIGNED] = UNASSIGNED_COLOUR;
         return colours;
+    }
+
+    // A pin in its colour. Writing on a pale colour is dark instead of white, and so is the
+    // writing on an Off site's white tag, which would otherwise be in the pale colour itself.
+    function paintPin(pin, colour) {
+        var pale = isPale(colour);
+        pin.style.setProperty("--pin", colour);
+        pin.style.setProperty("--pin-text", pale ? DARK_TEXT : "#ffffff");
+        pin.style.setProperty("--pin-ink", pale ? DARK_TEXT : colour);
     }
 
     // The colour a site is drawn in: its contracts manager's, or its engineer's ("Colour by").
@@ -440,12 +493,15 @@
             var colour = colourOf(site);
             if (colour === site.colour) { continue; }
             site.colour = colour;
-            if (site.pin) { site.pin.style.setProperty("--pin", colour); }
+            if (site.pin) { paintPin(site.pin, colour); }
             if (site.outline) { site.outline.setStyle({ color: colour, fillColor: colour }); }
         }
     }
 
-    function addSites(rows) {
+    // "given" is the ERP's colours as they came with the data: { managers: {...}, engineers: {...} }.
+    function addSites(rows, given) {
+        if (!given || typeof given !== "object") { given = {}; }
+
         rows.sort(function (a, b) { return compareJobNumbers(a.job_number, b.job_number); });
 
         var managers = {};
@@ -456,8 +512,8 @@
             var named = engineersOf(rows[i]);
             for (var j = 0; j < named.length; j++) { engineers[named[j]] = true; }
         }
-        managerColours = coloursFor(Object.keys(managers));
-        engineerColours = coloursFor(Object.keys(engineers));
+        managerColours = coloursFor(Object.keys(managers), given.managers);
+        engineerColours = coloursFor(Object.keys(engineers), given.engineers);
 
         sites = [];
         for (i = 0; i < rows.length; i++) {
@@ -491,7 +547,7 @@
 
         if (placed) {
             var pin = make("div", "pin");
-            pin.style.setProperty("--pin", colour);
+            paintPin(pin, colour);
             if (site.isOff) { pin.classList.add("off"); }
             pin.title = textOf(data.job_number) + " " + textOf(data.job_name);
             pin.appendChild(make("span", "dot"));
@@ -536,6 +592,7 @@
         var heading = make("h3");
         var number = make("span", "number", textOf(data.job_number));
         number.style.background = site.colour;
+        if (isPale(site.colour)) { number.style.color = DARK_TEXT; }
         heading.appendChild(number);
         heading.appendChild(document.createTextNode(textOf(data.job_name)));
         box.appendChild(heading);
