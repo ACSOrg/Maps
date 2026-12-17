@@ -289,8 +289,11 @@
 
         map.on("zoomend moveend resize", arrangeTags);
 
-        // A click on the map itself (not on a pin) puts the panel away, to give the map the room.
-        map.on("click", function () { setPanel(false); });
+        // On a phone the panel lies over the map, so a tap on the map itself (not on a pin) puts
+        // it away. On a wide screen the panel sits beside the map and stays where it is.
+        map.on("click", function () {
+            if (window.matchMedia("(max-width: 700px)").matches) { setPanel(false); }
+        });
     }
 
     // The width a job number takes on a tag, measured once per site.
