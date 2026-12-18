@@ -1348,13 +1348,15 @@
 
     // Route planner mode: the panel becomes the list of the sites picked on the map, 10 at most
     // (as many as Google Maps takes in one go). "Plan route" asks the map's database for the
-    // quickest driving order; the database asks a routing service, which is sent the places and
-    // nothing about what they are. The order can then be opened in Google Maps to drive it.
+    // driving time between every pair of them, works out the quickest order here, then asks for
+    // that route along the roads. The database asks a routing service (Mapbox), which is sent
+    // the places and nothing about what they are. The order can then be opened in Google Maps
+    // to drive it.
     var MAX_STOPS = 10;
     var routeMode = false;
     var stops = [];             // the sites picked, in the order they will be visited
     var routeLayer = null;      // the planned route's line, and its start when that is the person's location
-    var planned = null;         // { metres, seconds } once planned; nothing again when the list changes
+    var planned = null;         // { metres, seconds } once planned (metres can be unknown); nothing again when the list changes
     var planning = false;
     var statusTimer = 0;
 
@@ -1511,7 +1513,10 @@
 
         var summary = byId("routeSummary");
         summary.hidden = !planned;
-        if (planned) { summary.textContent = "Quickest order: " + milesText(planned.metres) + ", about " + timeText(planned.seconds) + " of driving."; }
+        if (planned) {
+            summary.textContent = "Quickest order: " + (planned.metres >= 0 ? milesText(planned.metres) + ", " : "") +
+                                  "about " + timeText(planned.seconds) + " of driving.";
+        }
 
         var google = byId("routeGoogle");
         google.hidden = stops.length === 0;
@@ -1659,7 +1664,7 @@
             L.polyline(places, { pane: "route", color: "#ffffff", weight: 8, opacity: 0.9, interactive: false }).addTo(routeLayer);
             L.polyline(places, {
                 pane: "route", color: "#0b6bcb", weight: 4, opacity: 0.95, interactive: false,
-                attribution: "Route &copy; openrouteservice by HeiGIT, vroom"
+                attribution: "Route &copy; Mapbox"
             }).addTo(routeLayer);
         }
         if (here) {
@@ -1673,14 +1678,96 @@
         if (bounds.isValid()) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 }); }
     }
 
-    // True when "order" is every number from 0 up to one less than "count", once each.
-    function isOrder(order, count) {
-        if (!Array.isArray(order) || order.length !== count) { return false; }
-        var seen = {};
-        for (var i = 0; i < order.length; i++) {
-            var n = order[i];
-            if (typeof n !== "number" || n < 0 || n >= count || Math.floor(n) !== n || seen[n]) { return false; }
-            seen[n] = true;
+    // The quickest order to visit every place once, starting at the first and ending wherever
+    // that turns out to be. "times[a][b]" is the drive from place a to place b in seconds (not a
+    // number where there is no way by road). Gives { order, seconds }: the places' numbers in
+    // the order to visit them, starting with 0, and the whole drive. Nothing if some place
+    // can't be reached. It weighs up every possible order (the Held-Karp method), which takes
+    // no time for the 11 places a route can have.
+    function quickestOrder(times) {
+        var count = times.length;
+        if (count < 2) { return { order: [0], seconds: 0 }; }
+
+        function drive(a, b) {
+            var value = times[a] ? times[a][b] : null;
+            return typeof value === "number" && value >= 0 ? value : Infinity;
+        }
+
+        // Places 1 onwards are numbered from 0 here; a "set" of them is a number with one bit each.
+        var others = count - 1;
+        var all = (1 << others) - 1;
+        var best = [];      // best[set][last]: the least time to leave the start, visit just that set, and end at "last"
+        var came = [];      // came[set][last]: the place before "last" on that quickest way (-1: the start)
+        var set, last, previous;
+
+        for (set = 1; set <= all; set++) {
+            best[set] = [];
+            came[set] = [];
+            for (last = 0; last < others; last++) {
+                if (!(set & (1 << last))) { continue; }
+                var rest = set & ~(1 << last);
+                if (rest === 0) {
+                    best[set][last] = drive(0, last + 1);
+                    came[set][last] = -1;
+                    continue;
+                }
+                var least = Infinity;
+                var via = -1;
+                for (previous = 0; previous < others; previous++) {
+                    if (!(rest & (1 << previous))) { continue; }
+                    var time = best[rest][previous] + drive(previous + 1, last + 1);
+                    if (time < least) { least = time; via = previous; }
+                }
+                best[set][last] = least;
+                came[set][last] = via;
+            }
+        }
+
+        var end = -1;
+        var total = Infinity;
+        for (last = 0; last < others; last++) {
+            if (best[all][last] < total) { total = best[all][last]; end = last; }
+        }
+        if (end === -1) { return null; }
+
+        var order = [];
+        set = all;
+        last = end;
+        while (last !== -1) {
+            order.unshift(last + 1);
+            previous = came[set][last];
+            set = set & ~(1 << last);
+            last = previous;
+        }
+        order.unshift(0);
+        return { order: order, seconds: total };
+    }
+
+    // Asks the map's database one of the route planner's questions. Gives its answer, or
+    // { ok: false, problem: "..." } in words for the person if it couldn't be asked.
+    async function askRoute(name, places) {
+        var result;
+        try {
+            result = await client.rpc(name, { link: linkCode, places: places });
+        } catch (problem) {
+            result = { error: problem };
+        }
+        if (result.error || !result.data) {
+            // Not there at all: the route planner's set-up script hasn't been run.
+            var missing = result.error && (result.error.code === "PGRST202" || result.error.code === "42883");
+            return { ok: false, problem: missing ? "The route planner has not been set up yet." : "The route could not be planned. Try again in a moment." };
+        }
+        if (!result.data.ok) {
+            return { ok: false, problem: textOf(result.data.problem) || "The route could not be planned. Try again in a moment." };
+        }
+        return result.data;
+    }
+
+    // True when "times" is a square table with a row and a column for each of "count" places.
+    function isTimes(times, count) {
+        if (!Array.isArray(times) || times.length !== count) { return false; }
+        for (var i = 0; i < count; i++) {
+            if (!Array.isArray(times[i]) || times[i].length !== count) { return false; }
         }
         return true;
     }
@@ -1702,18 +1789,35 @@
             if (!here) { note = "Your location could not be read, so the route starts at the first site."; }
         }
 
-        var result = null;
-        if (picked.length + (here ? 1 : 0) >= 2) {
-            var places = [];
-            for (var i = 0; i < picked.length; i++) {
-                var place = placeOf(picked[i]);
-                places.push([Number(place.lat.toFixed(6)), Number(place.lng.toFixed(6))]);
+        // The places, start first: where the person is, or else the first site in the list.
+        var places = here ? [[Number(here[0].toFixed(6)), Number(here[1].toFixed(6))]] : [];
+        for (var i = 0; i < picked.length; i++) {
+            var place = placeOf(picked[i]);
+            places.push([Number(place.lat.toFixed(6)), Number(place.lng.toFixed(6))]);
+        }
+
+        var problem = "";
+        var found = null;       // { order, seconds }
+        var line = null;        // the route along the roads, if it could be had
+
+        if (places.length < 2) {
+            problem = note || "Pick at least two sites to plan a route.";
+        } else {
+            var times = await askRoute("live_map_route_times", places);
+            if (!times.ok) {
+                problem = times.problem;
+            } else if (!isTimes(times.durations, places.length)) {
+                problem = "The route could not be planned. Try again in a moment.";
+            } else {
+                found = quickestOrder(times.durations);
+                if (!found) { problem = "No driving route could be found between those sites."; }
             }
-            try {
-                result = await client.rpc("live_map_route", { link: linkCode, start: here, stops: places });
-            } catch (problem) {
-                result = { error: problem };
-            }
+        }
+
+        if (found) {
+            var inOrder = [];
+            for (var k = 0; k < found.order.length; k++) { inOrder.push(places[found.order[k]]); }
+            line = await askRoute("live_map_route_line", inOrder);
         }
 
         planning = false;
@@ -1724,28 +1828,30 @@
         for (var j = 0; same && j < picked.length; j++) { same = picked[j] === stops[j]; }
         if (!same) { showStops(); return; }
 
-        if (!result) {
+        if (!found) {
             showStops();
-            sayBriefly(note || "Pick at least two sites to plan a route.");
-            return;
-        }
-        if (result.error || !result.data) {
-            showStops();
-            var missing = result.error && (result.error.code === "PGRST202" || result.error.code === "42883");
-            sayBriefly(missing ? "The route planner has not been set up yet." : "The route could not be planned. Try again in a moment.");
-            return;
-        }
-        if (!result.data.ok || !isOrder(result.data.order, picked.length)) {
-            showStops();
-            sayBriefly(textOf(result.data.problem) || "The route could not be planned. Try again in a moment.");
+            sayBriefly(problem);
             return;
         }
 
+        // The places are the start and then the sites when the start is the person's location;
+        // otherwise they are just the sites, the first of them being the start.
         var ordered = [];
-        for (var k = 0; k < picked.length; k++) { ordered.push(picked[result.data.order[k]]); }
+        for (var n = 0; n < found.order.length; n++) {
+            var at = here ? found.order[n] - 1 : found.order[n];
+            if (at >= 0) { ordered.push(picked[at]); }
+        }
         stops = ordered;
-        planned = { metres: Number(result.data.distance), seconds: Number(result.data.duration) };
-        drawRoute(result.data.line, here);
+
+        if (line.ok) {
+            planned = { metres: Number(line.distance), seconds: Number(line.duration) };
+            drawRoute(line.line, here);
+        } else {
+            // The order is right; only the line along the roads couldn't be had.
+            planned = { metres: NaN, seconds: found.seconds };
+            drawRoute("", here);
+            if (!note) { note = "The order is worked out, but the route could not be drawn on the map."; }
+        }
         showStops();
         if (note) { sayBriefly(note); }
     }
