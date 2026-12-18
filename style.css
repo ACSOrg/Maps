@@ -316,6 +316,22 @@ a.route-google:hover { filter: brightness(1.1); }
 }
 .view-switch:hover { background: #f4f4f4; }
 
+.here-button {
+    display: flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px;
+    padding: 0;
+    border: 2px solid rgba(0, 0, 0, 0.3);
+    border-radius: 50%;
+    background: #fff;
+    background-clip: padding-box;
+    color: #444;
+    cursor: pointer;
+}
+.here-button:hover { background: #f4f4f4; }
+.here-button.found { color: #0b6bcb; }
+.here-button.busy svg { animation: here-busy 1s ease-in-out infinite; }
+@keyframes here-busy { 50% { opacity: 0.25; } }
+
 /* ---- Pop-ups ---- */
 
 .site-popup { min-width: 230px; }

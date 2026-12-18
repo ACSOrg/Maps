@@ -395,6 +395,31 @@
         map.addControl(new ViewSwitch());
         showView();
 
+        // The button, bottom right, that shows where the person is.
+        var HereButton = L.Control.extend({
+            options: { position: "bottomright" },
+            onAdd: function () {
+                hereButton = L.DomUtil.create("button", "here-button");
+                hereButton.type = "button";
+                hereButton.title = "Show where I am";
+                hereButton.setAttribute("aria-label", "Show where I am");
+                hereButton.innerHTML =
+                    '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+                    '<circle cx="12" cy="12" r="7"></circle><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"></circle>' +
+                    '<path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path></svg>';
+                L.DomEvent.disableClickPropagation(hereButton);
+                L.DomEvent.on(hereButton, "click", showWhereIAm);
+                return hereButton;
+            }
+        });
+        map.addControl(new HereButton());
+
+        // Where the person is goes over everything but the pop-ups, and is never in the way of a click.
+        map.createPane("here");
+        map.getPane("here").style.zIndex = 650;
+        map.getPane("here").style.pointerEvents = "none";
+        hereLayer = L.layerGroup().addTo(map);
+
         // Drawn features (circles and the like) sit under the sites, so a site can always be clicked.
         map.createPane("features");
         map.getPane("features").style.zIndex = 350;
@@ -1360,6 +1385,9 @@
     var routeLayer = null;      // the planned route's line, and its start when that is the person's location
     var planned = null;         // { metres, seconds } once planned (metres can be unknown); nothing again when the list changes
     var planning = false;
+    var hereButton = null;      // the "show where I am" button on the map
+    var hereLayer = null;       // the dot and ring that show where the person is
+    var finding = false;        // true while the device is being asked where it is
     var statusTimer = 0;
 
     // A message that goes away by itself.
@@ -1623,6 +1651,49 @@
     }
 
     // Where the person is, as [latitude, longitude]; nothing if it can't be had or they say no.
+    // Shows where the person is: a blue dot, with a ring as wide as the reading is unsure, and
+    // the map moved to it. The reading stays on this device; it is not sent anywhere.
+    function showWhereIAm() {
+        if (finding) { return; }
+        if (!window.navigator.geolocation) {
+            sayBriefly("This device can't give its location.");
+            return;
+        }
+
+        finding = true;
+        hereButton.classList.add("busy");
+
+        window.navigator.geolocation.getCurrentPosition(
+            function (position) {
+                finding = false;
+                hereButton.classList.remove("busy");
+                hereButton.classList.add("found");
+
+                var place = L.latLng(position.coords.latitude, position.coords.longitude);
+                var unsure = Number(position.coords.accuracy);
+                if (!(unsure > 0)) { unsure = 0; }
+
+                hereLayer.clearLayers();
+                if (unsure > 0) {
+                    L.circle(place, { pane: "here", radius: unsure, color: "#0b6bcb", weight: 1, opacity: 0.6, fillColor: "#0b6bcb", fillOpacity: 0.12, interactive: false })
+                        .addTo(hereLayer);
+                }
+                L.circleMarker(place, { pane: "here", radius: 8, color: "#ffffff", weight: 3, fillColor: "#0b6bcb", fillOpacity: 1, interactive: false })
+                    .addTo(hereLayer);
+
+                // Close in, but never so close that the ring doesn't fit.
+                map.fitBounds(place.toBounds(Math.max(unsure * 2.4, 800)), { maxZoom: 16 });
+            },
+            function (problem) {
+                finding = false;
+                hereButton.classList.remove("busy");
+                sayBriefly(problem && problem.code === 1
+                    ? "Location is switched off for this page. Allow it in your browser's settings, then try again."
+                    : "Your location could not be read. Try again in a moment.");
+            },
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    }
+
     function whereAmI() {
         return new Promise(function (resolve) {
             if (!window.navigator.geolocation) { resolve(null); return; }
