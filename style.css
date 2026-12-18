@@ -359,4 +359,37 @@ a.route-google:hover { filter: brightness(1.1); }
     .map { left: 0; }
     .panel { width: min(var(--panel-width), 86vw); box-shadow: 2px 0 8px rgba(0, 0, 0, 0.3); }
     .top-bar .updated, .top-bar .user { display: none; }
+
+    /* Route planner on a phone: the panel is a sheet along the bottom, so the map above it can
+       still be seen and its sites tapped. The map stops where the sheet starts (app.js sets
+       --sheet to the sheet's height). */
+    .app.routing .panel {
+        top: auto; right: 0; bottom: 0; left: 0;
+        width: auto;
+        max-height: 46%;
+        overflow: hidden;
+        padding-bottom: 0;
+        border-right: none;
+        border-top: 1px solid var(--panel-line);
+        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.3);
+    }
+    /* The sheet is as tall as what is in it, up to that limit; past it the list of sites scrolls. */
+    .app.routing:not(.panel-closed) .panel { display: flex; flex-direction: column; }
+    .app.routing .panel > section.route {
+        display: flex; flex-direction: column;
+        flex: 0 1 auto; min-height: 0;
+        padding: 8px 12px 10px;
+        border-bottom: none;
+    }
+    .app.routing .route > * { flex: none; }
+    .app.routing .route h2, .app.routing #routeStartNote { display: none; }
+    .app.routing .route #routeHint { margin: 2px 0 6px; }
+    .app.routing .route-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 0 4px; }
+    .app.routing .route-option { margin-top: 6px; }
+    .app.routing .route-buttons { margin: 8px 0 6px; }
+    .app.routing .route-summary { margin: 2px 0 6px; }
+    .app.routing a.route-google { margin: 0; }
+
+    .app.routing .map { bottom: var(--sheet, 0px); }
+    .app.routing .status-bar { bottom: calc(var(--sheet, 0px) + 12px); }
 }

@@ -412,8 +412,9 @@
 
         // On a phone the panel lies over the map, so a tap on the map itself (not on a pin) puts
         // it away. On a wide screen the panel sits beside the map and stays where it is.
+        // The route planner's sheet stays: the map is tapped all the time to pick sites.
         map.on("click", function () {
-            if (window.matchMedia("(max-width: 700px)").matches) { setPanel(false); }
+            if (isPhone() && !routeMode) { setPanel(false); }
         });
     }
 
@@ -1341,6 +1342,7 @@
             app.classList.add("panel-closed");
         }
         byId("panelButton").setAttribute("aria-expanded", open ? "true" : "false");
+        fitSheet();
         if (map) { map.invalidateSize(); }
     }
 
@@ -1393,15 +1395,24 @@
         }
         showStops();
 
-        if (on) {
-            // On a phone the panel would cover the map the sites are picked from.
-            if (window.matchMedia("(max-width: 700px)").matches) {
-                setPanel(false);
-                sayBriefly("Tap sites on the map to add them to the route.");
-            } else {
-                setPanel(true);
-            }
-        }
+        // On a phone the planner is a sheet along the bottom with the map above it. Leaving the
+        // planner there puts the panel away, as the filters would cover the map.
+        setPanel(on || !isPhone());
+    }
+
+    function isPhone() {
+        return window.matchMedia("(max-width: 700px)").matches;
+    }
+
+    // On a phone the map stops where the route planner's sheet starts. The sheet is as tall as
+    // what is in it, so this is set again whenever that changes.
+    function fitSheet() {
+        var app = byId("app");
+        var height = routeMode && isPhone() ? byId("panel").offsetHeight : 0;
+        var value = height + "px";
+        if (app.style.getPropertyValue("--sheet") === value) { return; }
+        app.style.setProperty("--sheet", value);
+        if (map) { map.invalidateSize(); }
     }
 
     // A site (its pin or its outline) was clicked. In route planner mode that puts it on the
@@ -1521,6 +1532,8 @@
         var google = byId("routeGoogle");
         google.hidden = stops.length === 0;
         if (stops.length > 0) { google.href = googleRoute(fromHere); }
+
+        fitSheet();
     }
 
     function wireStop(row, handle, remove, site, index) {
@@ -1845,10 +1858,12 @@
 
         if (line.ok) {
             planned = { metres: Number(line.distance), seconds: Number(line.duration) };
+            showStops();        // first, so a phone's sheet is its new height before the map is moved to fit the route
             drawRoute(line.line, here);
         } else {
             // The order is right; only the line along the roads couldn't be had.
             planned = { metres: NaN, seconds: found.seconds };
+            showStops();
             drawRoute("", here);
             if (!note) { note = "The order is worked out, but the route could not be drawn on the map."; }
         }
@@ -1858,6 +1873,7 @@
 
     function wireRoutePlanner() {
         byId("routeButton").addEventListener("click", function () { setRouteMode(!routeMode); });
+        window.addEventListener("resize", fitSheet);
         byId("routePlan").addEventListener("click", planRoute);
         byId("routeClear").addEventListener("click", function () {
             stops = [];
