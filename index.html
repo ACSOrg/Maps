@@ -7,6 +7,16 @@
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://server.arcgisonline.com; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'none'">
     <title>Live Site Map</title>
+
+    <!-- For a shortcut on a phone's home screen: its name, its icon, and opening full screen. -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#1f2933">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Site Map">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="style.css">
 </head>

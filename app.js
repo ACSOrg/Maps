@@ -205,16 +205,68 @@
 
     // The link people are given ends in the code: .../Maps/#code. What follows the # is never
     // sent to the site that serves this page. The code is kept on this device, so the plain
-    // address works here afterwards, and it is taken out of the address bar so a screenshot or
-    // a shared screen doesn't give it away.
+    // address works here afterwards. It also stays on the end of the address, so a bookmark or
+    // a shortcut on a phone's home screen carries it: a home screen shortcut can have a memory
+    // of its own, with no code kept in it.
     function codeFromAddress() {
         var code = textOf(window.location.hash).replace(/^#/, "");
         if (!code) { return ""; }
+        if (/^[0-9a-fA-F-]{32,36}$/.test(code)) { return code; }
 
-        if (window.history && window.history.replaceState) {
-            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        // Not a code at all: off the address it comes.
+        setAddressCode("");
+        return "";
+    }
+
+    // Puts the code on the end of the address, or takes whatever is there off (blank).
+    function setAddressCode(code) {
+        if (!window.history || !window.history.replaceState) { return; }
+        if (textOf(window.location.hash).replace(/^#/, "") === code) { return; }
+        try {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search + (code ? "#" + code : ""));
+        } catch (problem) {
+            // The address just stays as it was.
         }
-        return /^[0-9a-fA-F-]{32,36}$/.test(code) ? code : "";
+    }
+
+    // ---------------------------------------------------------------- opened from a home screen
+
+    // From a phone's home screen the map opens full screen, with no browser around it and so no
+    // way to refresh. A phone also brings it back as it was left, perhaps days ago. So when it
+    // comes back into view after a while it loads itself again, and opens where it was.
+    var VIEW_KEY = "liveSiteMap.view";
+    var REFRESH_AFTER = 15 * 60 * 1000;
+    var loadedAt = 0;
+
+    function isHomeScreenApp() {
+        return window.navigator.standalone === true ||
+               (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    }
+
+    function refreshIfStale() {
+        if (document.visibilityState !== "visible" || !map || !loadedAt || !isHomeScreenApp()) { return; }
+        if (Date.now() - loadedAt < REFRESH_AFTER) { return; }
+        try {
+            var centre = map.getCenter();
+            window.sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: centre.lat, lng: centre.lng, zoom: map.getZoom() }));
+        } catch (problem) {
+            // It just opens showing every site.
+        }
+        window.location.reload();
+    }
+
+    // After such a refresh: back to the part of the map that was showing.
+    function restoreView() {
+        var view = null;
+        try {
+            view = JSON.parse(window.sessionStorage.getItem(VIEW_KEY) || "null");
+            window.sessionStorage.removeItem(VIEW_KEY);
+        } catch (problem) {
+            view = null;
+        }
+        if (!view || typeof view.lat !== "number" || typeof view.lng !== "number" || typeof view.zoom !== "number") { return; }
+        if (isNaN(view.lat) || isNaN(view.lng) || isNaN(view.zoom)) { return; }
+        map.setView([view.lat, view.lng], view.zoom, { animate: false });
     }
 
     // ---------------------------------------------------------------- reading the data
@@ -237,9 +289,14 @@
             // Not the map's link, or a new link has been made since this one.
             linkCode = "";
             keepCode("");
+            setAddressCode("");
             showSignIn("This link no longer works. Ask the IT department for the new one.", "");
             return;
         }
+
+        // The link is good: it goes on the end of the address if it isn't there already.
+        setAddressCode(linkCode);
+        loadedAt = Date.now();
 
         var siteRows = result.data.sites || [];
         var featureRows = result.data.features || [];
@@ -258,6 +315,7 @@
         buildPanel();
         applyFilters();
         fitToSites();
+        restoreView();
         setStatus("");
     }
 
@@ -1340,6 +1398,8 @@
         keepCode(linkCode);
         showApp();
         loadMap();
+
+        document.addEventListener("visibilitychange", refreshIfStale);
     }
 
     start();
