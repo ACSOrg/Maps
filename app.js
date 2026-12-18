@@ -1557,9 +1557,11 @@
                                   "about " + timeText(planned.seconds) + " of driving.";
         }
 
-        var google = byId("routeGoogle");
-        google.hidden = stops.length === 0;
-        if (stops.length > 0) { google.href = googleRoute(fromHere); }
+        byId("routeOpen").hidden = stops.length === 0;
+        if (stops.length > 0) {
+            byId("routeGoogle").href = googleRoute(fromHere);
+            byId("routeApple").href = appleRoute(fromHere);
+        }
 
         fitSheet();
     }
@@ -1648,6 +1650,19 @@
         address += "&destination=" + encodeURIComponent(places.pop());
         if (places.length > 0) { address += "&waypoints=" + encodeURIComponent(places.join("|")); }
         return address;
+    }
+
+    // The same route as a link for Apple Maps. No start given means Apple Maps starts from
+    // where the person is.
+    function appleRoute(fromHere) {
+        var places = [];
+        for (var i = 0; i < stops.length; i++) { places.push(placeText(placeOf(stops[i]))); }
+
+        var address = "https://maps.apple.com/directions?mode=driving";
+        if (!fromHere && places.length > 1) { address += "&source=" + places.shift(); }
+        var end = places.pop();
+        for (var j = 0; j < places.length; j++) { address += "&waypoint=" + places[j]; }
+        return address + "&destination=" + end;
     }
 
     // Where the person is, as [latitude, longitude]; nothing if it can't be had or they say no.

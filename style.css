@@ -285,11 +285,18 @@ details summary { cursor: pointer; padding: 3px 0; }
 .route-buttons .primary { flex: 1; }
 .route-buttons button:disabled { opacity: 0.5; cursor: default; }
 .route-summary { margin: 8px 0; font-weight: 600; }
+/* "Open in" and the map app's icon: Google Maps and Apple Maps, side by side. */
+.route-open { display: flex; gap: 8px; margin: 8px 0 12px; }
+.route-open[hidden] { display: none; }
 a.route-google {
-    display: block; margin: 8px 0 12px; padding: 10px 12px; border-radius: 4px;
-    background: var(--accent); color: #fff; text-align: center; text-decoration: none; font-weight: 600;
+    flex: 1 1 0;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 7px 10px; border-radius: 4px;
+    border: 1px solid var(--panel-line); background: #fff; color: #222;
+    text-decoration: none; font-weight: 600; white-space: nowrap;
 }
-a.route-google:hover { filter: brightness(1.1); }
+a.route-google:hover { background: #f4f4f4; }
+a.route-google svg { flex: none; }
 
 /* A site on the route: its place in the order, over its dot. */
 .pin .stop-no {
@@ -404,7 +411,7 @@ a.route-google:hover { filter: brightness(1.1); }
     .app.routing .route-option { margin-top: 6px; }
     .app.routing .route-buttons { margin: 8px 0 6px; }
     .app.routing .route-summary { margin: 2px 0 6px; }
-    .app.routing a.route-google { margin: 0; }
+    .app.routing .route-open { margin: 0; }
 
     .app.routing .map { bottom: var(--sheet, 0px); }
     .app.routing .status-bar { bottom: calc(var(--sheet, 0px) + 12px); }
