@@ -258,6 +258,49 @@ details summary { cursor: pointer; padding: 3px 0; }
 .leaflet-marker-icon.site-marker:hover { z-index: 100000 !important; }
 .pin:not(.tag-right):not(.tag-left):not(.tag-top):not(.tag-bottom):hover .tag { display: block; left: 11px; top: -9px; }
 
+/* ---- Route planner ---- */
+
+/* In route planner mode its section is the whole panel; otherwise it isn't there. */
+.app:not(.routing) .panel > section.route { display: none; }
+.app.routing .panel > section:not(.route) { display: none; }
+.top-bar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+
+.route h2 { font-size: 15px; margin: 0 0 4px; }
+.route-list { list-style: none; margin: 10px 0; padding: 0; }
+.route-stop { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 2px solid transparent; border-bottom: 1px solid #eef1f4; }
+.route-stop.dragging { opacity: 0.45; }
+.route-stop.drop-before { border-top-color: var(--accent); }
+.route-list.drop-end { box-shadow: 0 2px 0 var(--accent); }
+.route-handle { border: none; background: none; padding: 4px 6px; font-size: 20px; line-height: 1; color: var(--muted); cursor: grab; touch-action: none; }
+.route-no {
+    flex: none; width: 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: #111; color: #fff; font-size: 12px; font-weight: 700;
+}
+.route-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-remove { border: none; background: none; padding: 2px 8px; font-size: 20px; line-height: 1; color: var(--muted); }
+.route-remove:hover { color: #c62828; }
+.route-option { display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer; }
+.route-buttons { display: flex; gap: 8px; margin: 12px 0 8px; }
+.route-buttons .primary { flex: 1; }
+.route-buttons button:disabled { opacity: 0.5; cursor: default; }
+.route-summary { margin: 8px 0; font-weight: 600; }
+a.route-google {
+    display: block; margin: 8px 0 12px; padding: 10px 12px; border-radius: 4px;
+    background: var(--accent); color: #fff; text-align: center; text-decoration: none; font-weight: 600;
+}
+a.route-google:hover { filter: brightness(1.1); }
+
+/* A site on the route: its place in the order, over its dot. */
+.pin .stop-no {
+    position: absolute; left: -12px; top: -12px;
+    width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: #111; color: #fff; border: 2px solid #fff;
+    font-size: 12px; font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
 /* The Map / Satellite button, top right of the map. */
 .view-switch {
     padding: 7px 12px;

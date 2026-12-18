@@ -37,9 +37,25 @@
             <h1>Live Site Map</h1>
             <span id="updatedText" class="updated"></span>
             <span class="spacer"></span>
+            <button id="routeButton" type="button" aria-pressed="false">Route planner</button>
         </header>
 
         <aside id="panel" class="panel">
+            <!-- Route planner mode: shown in place of everything else in the panel. -->
+            <section class="route">
+                <h2>Route planner</h2>
+                <p id="routeHint" class="muted-note">Pick the sites to visit by clicking them on the map, 10 at most. Click a site again to take it off.</p>
+                <ol id="routeList" class="route-list"></ol>
+                <label class="route-option"><input id="routeFromHere" type="checkbox"> Start from my location</label>
+                <p id="routeStartNote" class="muted-note"></p>
+                <div class="route-buttons">
+                    <button id="routePlan" type="button" class="primary" disabled>Plan route</button>
+                    <button id="routeClear" type="button" disabled>Clear</button>
+                </div>
+                <p id="routeSummary" class="route-summary" hidden></p>
+                <a id="routeGoogle" class="route-google" target="_blank" rel="noopener noreferrer" hidden>Open in Google Maps</a>
+            </section>
+
             <section>
                 <label class="field-label" for="searchBox">Find a site</label>
                 <input id="searchBox" type="search" placeholder="Job number, name, postcode, person" autocomplete="off">

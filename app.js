@@ -114,7 +114,8 @@
         outlinesOff: false,
         collapsed: [],
         colourBy: "manager",    // or "engineer"
-        satellite: false        // the satellite view instead of the map
+        satellite: false,       // the satellite view instead of the map
+        routeFromHere: false    // route planner: start from where the person is
     };
     var layerShown = {};        // drawn feature layer -> shown
 
@@ -147,6 +148,7 @@
         prefs.collapsed = namesIn(saved.collapsed);
         prefs.colourBy = saved.colourBy === "engineer" ? "engineer" : "manager";
         prefs.satellite = saved.satellite === true;
+        prefs.routeFromHere = saved.routeFromHere === true;
     }
 
     function savePrefs() {
@@ -396,6 +398,12 @@
         // Drawn features (circles and the like) sit under the sites, so a site can always be clicked.
         map.createPane("features");
         map.getPane("features").style.zIndex = 350;
+
+        // A planned route's line goes over the drawn features and under the sites.
+        map.createPane("route");
+        map.getPane("route").style.zIndex = 380;
+        map.getPane("route").style.pointerEvents = "none";
+        routeLayer = L.layerGroup();
 
         outlineLayer = L.layerGroup().addTo(map);
         siteLayer = L.layerGroup().addTo(map);
@@ -720,12 +728,14 @@
                 title: pin.title
             });
             site.marker.bindPopup(function () { return buildPopup(site); }, { maxWidth: 360 });
+            site.marker.on("click", function () { pickedOnMap(site); });
         }
 
         var corners = outlineCorners(data.outline);
         if (corners.length >= 3) {
             site.outline = L.polygon(corners, { color: colour, weight: 2, fillColor: colour, fillOpacity: 0.15 });
             site.outline.bindPopup(function () { return buildPopup(site); }, { maxWidth: 360 });
+            site.outline.on("click", function () { pickedOnMap(site); });
         }
 
         return site;
@@ -1334,6 +1344,430 @@
         if (map) { map.invalidateSize(); }
     }
 
+    // ---------------------------------------------------------------- route planner
+
+    // Route planner mode: the panel becomes the list of the sites picked on the map, 10 at most
+    // (as many as Google Maps takes in one go). "Plan route" asks the map's database for the
+    // quickest driving order; the database asks a routing service, which is sent the places and
+    // nothing about what they are. The order can then be opened in Google Maps to drive it.
+    var MAX_STOPS = 10;
+    var routeMode = false;
+    var stops = [];             // the sites picked, in the order they will be visited
+    var routeLayer = null;      // the planned route's line, and its start when that is the person's location
+    var planned = null;         // { metres, seconds } once planned; nothing again when the list changes
+    var planning = false;
+    var statusTimer = 0;
+
+    // A message that goes away by itself.
+    function sayBriefly(message) {
+        window.clearTimeout(statusTimer);
+        setStatus(message);
+        statusTimer = window.setTimeout(function () { setStatus(""); }, 4500);
+    }
+
+    function placeOf(site) {
+        if (site.marker) { return site.marker.getLatLng(); }
+        if (site.outline) { return site.outline.getBounds().getCenter(); }
+        return null;
+    }
+
+    function placeText(place) {
+        return place.lat.toFixed(6) + "," + place.lng.toFixed(6);
+    }
+
+    function setRouteMode(on) {
+        routeMode = on;
+        var app = byId("app");
+        if (on) { app.classList.add("routing"); } else { app.classList.remove("routing"); }
+
+        var button = byId("routeButton");
+        button.textContent = on ? "Close planner" : "Route planner";
+        button.setAttribute("aria-pressed", on ? "true" : "false");
+
+        if (map) {
+            map.closePopup();
+            if (on && !map.hasLayer(routeLayer)) { map.addLayer(routeLayer); }
+            if (!on && map.hasLayer(routeLayer)) { map.removeLayer(routeLayer); }
+        }
+        showStops();
+
+        if (on) {
+            // On a phone the panel would cover the map the sites are picked from.
+            if (window.matchMedia("(max-width: 700px)").matches) {
+                setPanel(false);
+                sayBriefly("Tap sites on the map to add them to the route.");
+            } else {
+                setPanel(true);
+            }
+        }
+    }
+
+    // A site (its pin or its outline) was clicked. In route planner mode that puts it on the
+    // route, or takes it off, in place of opening its pop-up.
+    function pickedOnMap(site) {
+        if (!routeMode) { return; }
+        map.closePopup();
+        toggleStop(site);
+    }
+
+    function toggleStop(site) {
+        var number = textOf(site.data.job_number);
+        var at = stops.indexOf(site);
+        var message = "";
+
+        if (at !== -1) {
+            stops.splice(at, 1);
+            message = number + " taken off the route.";
+        } else if (!placeOf(site)) {
+            sayBriefly(number + " has no location, so it can't go on a route.");
+            return;
+        } else if (stops.length >= MAX_STOPS) {
+            sayBriefly("A route can have " + MAX_STOPS + " sites at most.");
+            return;
+        } else {
+            stops.push(site);
+            message = number + " added: " + stops.length + " of " + MAX_STOPS + ".";
+        }
+
+        stopsChanged();
+        // With the panel put away (a phone) the list can't be seen, so say what happened.
+        if (byId("app").classList.contains("panel-closed")) { sayBriefly(message); }
+    }
+
+    // The list is no longer the one that was planned: the line and the totals go.
+    function stopsChanged() {
+        planned = null;
+        if (routeLayer) { routeLayer.clearLayers(); }
+        showStops();
+    }
+
+    function moveStop(from, to) {
+        if (to < 0 || to >= stops.length || to === from) { return; }
+        var moved = stops.splice(from, 1)[0];
+        stops.splice(to, 0, moved);
+        stopsChanged();
+    }
+
+    // Shows the route as it stands: the numbers on the pins, the list, and what the buttons do.
+    function showStops() {
+        var i;
+        for (i = 0; i < sites.length; i++) {
+            var pin = sites[i].pin;
+            if (!pin) { continue; }
+            var old = pin.querySelector(".stop-no");
+            if (old) { pin.removeChild(old); }
+            // A site on the route sits in front of the pins around it.
+            var lift = routeMode && stops.indexOf(sites[i]) !== -1 ? 100000 : 0;
+            if (sites[i].marker.options.zIndexOffset !== lift) { sites[i].marker.setZIndexOffset(lift); }
+        }
+
+        var list = byId("routeList");
+        clear(list);
+
+        for (i = 0; i < stops.length; i++) {
+            var site = stops[i];
+            var number = textOf(site.data.job_number);
+
+            if (routeMode && site.pin) {
+                site.pin.appendChild(make("span", "stop-no", i + 1));
+            }
+
+            var row = make("li", "route-stop");
+
+            var handle = make("button", "route-handle", "\u2261");
+            handle.type = "button";
+            handle.title = "Drag to move";
+            handle.setAttribute("aria-label", "Move " + number + ": drag, or use the up and down arrow keys");
+            row.appendChild(handle);
+
+            row.appendChild(make("span", "route-no", i + 1));
+
+            var words = make("span", "route-name");
+            words.appendChild(make("strong", null, number));
+            words.appendChild(document.createTextNode(" " + textOf(site.data.job_name)));
+            words.title = number + " " + textOf(site.data.job_name);
+            row.appendChild(words);
+
+            var remove = make("button", "route-remove", "\u00d7");
+            remove.type = "button";
+            remove.title = "Take off the route";
+            remove.setAttribute("aria-label", "Take " + number + " off the route");
+            row.appendChild(remove);
+
+            wireStop(row, handle, remove, site, i);
+            list.appendChild(row);
+        }
+
+        var fromHere = byId("routeFromHere").checked;
+        byId("routeHint").hidden = stops.length > 0;
+        byId("routeStartNote").textContent = fromHere
+            ? "The route starts where you are."
+            : "The route starts at the first site in the list. Drag a site to the top to start there.";
+
+        var plan = byId("routePlan");
+        plan.disabled = planning || stops.length + (fromHere ? 1 : 0) < 2;
+        plan.textContent = planning ? "Planning\u2026" : "Plan route";
+        byId("routeClear").disabled = stops.length === 0;
+
+        var summary = byId("routeSummary");
+        summary.hidden = !planned;
+        if (planned) { summary.textContent = "Quickest order: " + milesText(planned.metres) + ", about " + timeText(planned.seconds) + " of driving."; }
+
+        var google = byId("routeGoogle");
+        google.hidden = stops.length === 0;
+        if (stops.length > 0) { google.href = googleRoute(fromHere); }
+    }
+
+    function wireStop(row, handle, remove, site, index) {
+        remove.addEventListener("click", function () { toggleStop(site); });
+
+        handle.addEventListener("keydown", function (event) {
+            var to = event.key === "ArrowUp" ? index - 1 : (event.key === "ArrowDown" ? index + 1 : -1);
+            if (to < 0 || to >= stops.length) { return; }
+            event.preventDefault();
+            moveStop(index, to);
+            var handles = byId("routeList").querySelectorAll(".route-handle");
+            if (handles[to]) { handles[to].focus(); }
+        });
+
+        // Dragging by the handle, with a mouse or a finger. Nothing moves until it is let go: a
+        // line shows where the site will land.
+        handle.addEventListener("pointerdown", function (down) {
+            if (down.button > 0) { return; }
+            down.preventDefault();
+            var list = byId("routeList");
+            var target = index;
+            try { handle.setPointerCapture(down.pointerId); } catch (problem) { /* it still works under the pointer */ }
+            row.classList.add("dragging");
+
+            function mark(to) {
+                var rows = list.children;
+                for (var i = 0; i < rows.length; i++) { rows[i].classList.remove("drop-before"); }
+                list.classList.remove("drop-end");
+                if (to === null) { return; }
+                if (to >= rows.length) { list.classList.add("drop-end"); } else { rows[to].classList.add("drop-before"); }
+            }
+
+            function moved(event) {
+                var rows = list.children;
+                var before = rows.length;
+                for (var i = 0; i < rows.length; i++) {
+                    var box = rows[i].getBoundingClientRect();
+                    if (event.clientY < box.top + box.height / 2) { before = i; break; }
+                }
+                // "before" counts the dragged row too; landing just above or below itself is no move.
+                target = before > index ? before - 1 : before;
+                mark(target === index ? null : before);
+            }
+
+            function finished(event) {
+                handle.removeEventListener("pointermove", moved);
+                handle.removeEventListener("pointerup", finished);
+                handle.removeEventListener("pointercancel", finished);
+                row.classList.remove("dragging");
+                mark(null);
+                if (event.type === "pointerup") { moveStop(index, target); }
+            }
+
+            handle.addEventListener("pointermove", moved);
+            handle.addEventListener("pointerup", finished);
+            handle.addEventListener("pointercancel", finished);
+        });
+    }
+
+    function milesText(metres) {
+        var miles = metres / 1609.344;
+        if (!(miles >= 0)) { return "distance unknown"; }
+        return (miles < 10 ? miles.toFixed(1) : String(Math.round(miles))) + " miles";
+    }
+
+    function timeText(seconds) {
+        var minutes = Math.round(seconds / 60);
+        if (!(minutes >= 0)) { return "an unknown time"; }
+        if (minutes < 60) { return minutes + " min"; }
+        var hours = Math.floor(minutes / 60);
+        var rest = minutes % 60;
+        return hours + " hr" + (rest > 0 ? " " + rest + " min" : "");
+    }
+
+    // Google Maps set to drive the list in its order. With no start given Google starts from
+    // where the person is; otherwise the first site is the start. It takes 9 stops between the
+    // start and the end, which 10 sites never need.
+    function googleRoute(fromHere) {
+        var places = [];
+        for (var i = 0; i < stops.length; i++) { places.push(placeText(placeOf(stops[i]))); }
+
+        var address = "https://www.google.com/maps/dir/?api=1&travelmode=driving";
+        if (!fromHere && places.length > 1) { address += "&origin=" + encodeURIComponent(places.shift()); }
+        address += "&destination=" + encodeURIComponent(places.pop());
+        if (places.length > 0) { address += "&waypoints=" + encodeURIComponent(places.join("|")); }
+        return address;
+    }
+
+    // Where the person is, as [latitude, longitude]; nothing if it can't be had or they say no.
+    function whereAmI() {
+        return new Promise(function (resolve) {
+            if (!window.navigator.geolocation) { resolve(null); return; }
+            window.navigator.geolocation.getCurrentPosition(
+                function (position) { resolve([position.coords.latitude, position.coords.longitude]); },
+                function () { resolve(null); },
+                { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 });
+        });
+    }
+
+    // A route's line as the routing service sends it (an "encoded polyline"), as places.
+    // "scale" is how finely it was written: 100000 as a rule, 1000000 from some services.
+    function decodeLine(text, scale) {
+        var places = [];
+        var at = 0, latitude = 0, longitude = 0;
+        function next() {
+            var result = 0, shift = 0, piece;
+            do {
+                piece = text.charCodeAt(at++) - 63;
+                result |= (piece & 31) << shift;
+                shift += 5;
+            } while (piece >= 32 && at < text.length);
+            return (result & 1) ? ~(result >> 1) : (result >> 1);
+        }
+        while (at < text.length) {
+            latitude += next();
+            if (at >= text.length) { break; }
+            longitude += next();
+            places.push([latitude / scale, longitude / scale]);
+        }
+        return places;
+    }
+
+    // True when a place from the line is within a few miles of where it should be.
+    function nearby(place, wanted) {
+        return !!place && !!wanted && Math.abs(place[0] - wanted.lat) < 0.1 && Math.abs(place[1] - wanted.lng) < 0.1;
+    }
+
+    function drawRoute(line, here) {
+        routeLayer.clearLayers();
+
+        // The line should begin at the start of the route. If it is nowhere near, it was
+        // written at the finer scale; if it still is, it is left off rather than drawn wrong.
+        var first = here ? L.latLng(here) : placeOf(stops[0]);
+        var places = [];
+        if (typeof line === "string" && line !== "") {
+            places = decodeLine(line, 100000);
+            if (!nearby(places[0], first)) { places = decodeLine(line, 1000000); }
+            if (!nearby(places[0], first)) { places = []; }
+        }
+        if (places.length > 1) {
+            L.polyline(places, { pane: "route", color: "#ffffff", weight: 8, opacity: 0.9, interactive: false }).addTo(routeLayer);
+            L.polyline(places, {
+                pane: "route", color: "#0b6bcb", weight: 4, opacity: 0.95, interactive: false,
+                attribution: "Route &copy; openrouteservice by HeiGIT, vroom"
+            }).addTo(routeLayer);
+        }
+        if (here) {
+            L.circleMarker(here, { pane: "route", radius: 8, color: "#ffffff", weight: 3, fillColor: "#0b6bcb", fillOpacity: 1, interactive: false })
+                .addTo(routeLayer);
+        }
+
+        var bounds = L.latLngBounds(places);
+        for (var i = 0; i < stops.length; i++) { bounds.extend(placeOf(stops[i])); }
+        if (here) { bounds.extend(here); }
+        if (bounds.isValid()) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 }); }
+    }
+
+    // True when "order" is every number from 0 up to one less than "count", once each.
+    function isOrder(order, count) {
+        if (!Array.isArray(order) || order.length !== count) { return false; }
+        var seen = {};
+        for (var i = 0; i < order.length; i++) {
+            var n = order[i];
+            if (typeof n !== "number" || n < 0 || n >= count || Math.floor(n) !== n || seen[n]) { return false; }
+            seen[n] = true;
+        }
+        return true;
+    }
+
+    async function planRoute() {
+        if (planning) { return; }
+        var picked = stops.slice();
+        var fromHere = byId("routeFromHere").checked;
+
+        planning = true;
+        showStops();
+        window.clearTimeout(statusTimer);
+        setStatus("Finding the quickest route\u2026");
+
+        var here = null;
+        var note = "";
+        if (fromHere) {
+            here = await whereAmI();
+            if (!here) { note = "Your location could not be read, so the route starts at the first site."; }
+        }
+
+        var result = null;
+        if (picked.length + (here ? 1 : 0) >= 2) {
+            var places = [];
+            for (var i = 0; i < picked.length; i++) {
+                var place = placeOf(picked[i]);
+                places.push([Number(place.lat.toFixed(6)), Number(place.lng.toFixed(6))]);
+            }
+            try {
+                result = await client.rpc("live_map_route", { link: linkCode, start: here, stops: places });
+            } catch (problem) {
+                result = { error: problem };
+            }
+        }
+
+        planning = false;
+        setStatus("");
+
+        // The list was changed while this was being worked out: it no longer applies.
+        var same = picked.length === stops.length;
+        for (var j = 0; same && j < picked.length; j++) { same = picked[j] === stops[j]; }
+        if (!same) { showStops(); return; }
+
+        if (!result) {
+            showStops();
+            sayBriefly(note || "Pick at least two sites to plan a route.");
+            return;
+        }
+        if (result.error || !result.data) {
+            showStops();
+            var missing = result.error && (result.error.code === "PGRST202" || result.error.code === "42883");
+            sayBriefly(missing ? "The route planner has not been set up yet." : "The route could not be planned. Try again in a moment.");
+            return;
+        }
+        if (!result.data.ok || !isOrder(result.data.order, picked.length)) {
+            showStops();
+            sayBriefly(textOf(result.data.problem) || "The route could not be planned. Try again in a moment.");
+            return;
+        }
+
+        var ordered = [];
+        for (var k = 0; k < picked.length; k++) { ordered.push(picked[result.data.order[k]]); }
+        stops = ordered;
+        planned = { metres: Number(result.data.distance), seconds: Number(result.data.duration) };
+        drawRoute(result.data.line, here);
+        showStops();
+        if (note) { sayBriefly(note); }
+    }
+
+    function wireRoutePlanner() {
+        byId("routeButton").addEventListener("click", function () { setRouteMode(!routeMode); });
+        byId("routePlan").addEventListener("click", planRoute);
+        byId("routeClear").addEventListener("click", function () {
+            stops = [];
+            stopsChanged();
+        });
+
+        var fromHere = byId("routeFromHere");
+        fromHere.checked = prefs.routeFromHere;
+        fromHere.addEventListener("change", function () {
+            prefs.routeFromHere = fromHere.checked;
+            savePrefs();
+            stopsChanged();
+        });
+        showStops();
+    }
+
     // ---------------------------------------------------------------- starting up
 
     function start() {
@@ -1382,6 +1816,7 @@
         byId("panelButton").addEventListener("click", function () {
             setPanel(byId("app").classList.contains("panel-closed"));
         });
+        wireRoutePlanner();
         byId("searchBox").addEventListener("input", function () {
             filters.text = byId("searchBox").value.trim().toLowerCase();
             applyFilters();
